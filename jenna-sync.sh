@@ -774,13 +774,20 @@ function run_github_preflight() {
 # Helper: run_cdn_preflight (5-Second Automatic DigitalOcean Spaces Probe)
 # ============================================================================
 # Tests whether DigitalOcean Spaces (`nyc3.digitaloceanspaces.com`) can complete
-# a single top-level bucket listing (`lsf --max-depth 1`) within 5 seconds.
+# a lightweight prefix listing (`do-spaces:assets.raggiesoft.com/common`, ~80 files)
+# within 5 seconds.
+# WHY WE PROBE `/common` INSTEAD OF THE BUCKET ROOT:
+#   Even with `--max-depth 1` (`Delimiter=/`), S3 `ListObjectsV2` paginates across
+#   1,000 keys per HTTP round-trip before collapsing prefixes; once the bucket grew
+#   past 21,000+ objects (22+ sequential pages), listing the root crossed 5.0 seconds
+#   on healthy networks! Probing `/common` validates the exact same S3 endpoint, TLS
+#   handshake, and `rclone.conf` credentials in a single ~0.25-second request.
 # Note `--bind 0.0.0.0` (forces IPv4 when broken WiFi IPv6 routes blackhole S3)
 # and `--disable-http2` (avoids middlebox HTTP/2 framing stalls). If unreachable,
 # kills the probe at 5.0s and sets `CAN_SYNC_CDN=false` so `rclone` never hangs!
 function run_cdn_preflight() {
     echo "👱‍♀️ JENNA: Running 5-second DigitalOcean Spaces CDN pre-flight check..."
-    if run_with_timeout 5 "$RCLONE_BIN" lsf do-spaces:assets.raggiesoft.com \
+    if run_with_timeout 5 "$RCLONE_BIN" lsf do-spaces:assets.raggiesoft.com/common \
         --max-depth 1 \
         --config "$RCLONE_CONF" \
         --contimeout=4s \
