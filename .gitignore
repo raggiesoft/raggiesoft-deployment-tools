@@ -33,10 +33,25 @@ chloe/
 temp_*.jsonl
 temp_*.txt
 
-# --- Strictly Local AI Handoff Staging (Recursive — NEVER on GitHub) ---
+# --- Strictly Local AI Handoff Staging & Quarantined MIA Scripts (NEVER on GitHub) ---
 /ai-staging/
 **/ai-staging/
 **/ai-staging/**
+**/installaware/
+**/installaware/**
+**/*msicode*/
+build-mia-script*
+build-raggiesoft-glass-dialogs*
+build-content-micro-installers*
+*.mia
+*.miaf
+*.miap
+*.mpr
+*.rul
+*.ism
+*.wse
+*.wsi
+*.aip
 *.exe
 *.msi
 *.7zip

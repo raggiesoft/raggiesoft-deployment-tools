@@ -1070,14 +1070,21 @@ foreach ($narrativeDirs as $narrativeDir) {
                     if (preg_match('/^---([\s\S]*?)---/', ltrim($partContent), $matches)) {
                         $frontmatterRaw = $matches[1];
                         $bodyWithoutFrontmatter = str_replace($matches[0], '', $partContent);
-                        // Parse YAML title safely even if the string contains escaped double quotes (\"...\")
-                        if (preg_match('/^title:\s*(.+)$/m', $frontmatterRaw, $m)) {
-                            $extractedTitle = trim($m[1]);
-                            if ((str_starts_with($extractedTitle, '"') && str_ends_with($extractedTitle, '"')) ||
-                                (str_starts_with($extractedTitle, "'") && str_ends_with($extractedTitle, "'"))) {
-                                $extractedTitle = substr($extractedTitle, 1, -1);
+                        // Helper closure to cleanly unquote a YAML scalar value without truncating at inner `\"` quotes
+                        $extractPartYamlScalar = static function (string $fm, string $keyPattern): string {
+                            if (preg_match('/^(?:' . $keyPattern . '):\s*(.+)$/m', $fm, $mVal)) {
+                                $v = trim($mVal[1]);
+                                if ((str_starts_with($v, '"') && str_ends_with($v, '"')) ||
+                                    (str_starts_with($v, "'") && str_ends_with($v, "'"))) {
+                                    $v = substr($v, 1, -1);
+                                }
+                                return trim(str_replace(['\"', "\'", '\$'], ['"', "'", '$'], $v));
                             }
-                            $extractedTitle = trim(str_replace('\"', '"', $extractedTitle));
+                            return '';
+                        };
+                        // Parse YAML title safely even if the string contains escaped double quotes (\"...\")
+                        $extractedTitle = $extractPartYamlScalar($frontmatterRaw, 'title');
+                        if ($extractedTitle !== '') {
                             // Strip any redundant leading "Part X:" prefix from YAML `title:` so
                             // multi-part chapters never render "Part X: Part X: <Title>".
                             $extractedTitle = trim((string)preg_replace('/^(?:Part\s+\d+\s*:\s*)+/i', '', $extractedTitle));
@@ -1087,24 +1094,12 @@ foreach ($narrativeDirs as $narrativeDir) {
                                 $yamlTitle = preg_replace('/^Chapter\s+\d+:\s*/i', '', $chapTitle);
                             }
                         }
-                        if (preg_match('/^date:\s*"?([^"\r\n]+)"?/m', $frontmatterRaw, $mDate)) {
-                            $partDate = trim($mDate[1], " \t\n\r\0\x0B\"'");
-                        }
-                        if (preg_match('/^stardate:\s*"?([^"\r\n]+)"?/m', $frontmatterRaw, $mStardate)) {
-                            $partStardate = trim($mStardate[1], " \t\n\r\0\x0B\"'");
-                        }
-                        if (preg_match('/^realm_time:\s*"?([^"\r\n]+)"?/m', $frontmatterRaw, $mRealmTime)) {
-                            $partRealmTime = trim($mRealmTime[1], " \t\n\r\0\x0B\"'");
-                        }
-                        if (preg_match('/^start_time:\s*"?([^"\r\n]+)"?/m', $frontmatterRaw, $mTime)) {
-                            $partStartTime = trim($mTime[1], " \t\n\r\0\x0B\"'");
-                        }
-                        if (preg_match('/^location:\s*"?([^"\r\n]+)"?/m', $frontmatterRaw, $mLoc)) {
-                            $partLocation = trim($mLoc[1], " \t\n\r\0\x0B\"'");
-                        }
-                        if (preg_match('/^(?:og_description|summary):\s*"?([^"\r\n]+)"?/m', $frontmatterRaw, $mSum)) {
-                            $partSummary = trim($mSum[1], " \t\n\r\0\x0B\"'");
-                        }
+                        $partDate      = $extractPartYamlScalar($frontmatterRaw, 'date');
+                        $partStardate  = $extractPartYamlScalar($frontmatterRaw, 'stardate');
+                        $partRealmTime = $extractPartYamlScalar($frontmatterRaw, 'realm_time');
+                        $partStartTime = $extractPartYamlScalar($frontmatterRaw, 'start_time');
+                        $partLocation  = $extractPartYamlScalar($frontmatterRaw, 'location');
+                        $partSummary   = $extractPartYamlScalar($frontmatterRaw, 'og_description|summary');
 
                         // Mini Line-by-Line State Machine for YAML Scalars, `- ...` Lists, & 2-Level `*_by_path:` Maps:
                         // Handles `image: "/foo.jpg"`, multi-line `images:\n  - "/a.jpg"`, `image_by_path:` /
@@ -1326,17 +1321,28 @@ foreach ($narrativeDirs as $narrativeDir) {
 
                     // Strip Story Crossroads `@if-path` / `:::if-path` directives, HTML, and Markdown syntax
                     // from `$bodyWithoutFrontmatter` (keeping the default branch) to build `$searchIndex` & `$partExcerpt`!
+                    // Strip hidden authorial `[Note to the AI: ...]` annotations (escaped or unescaped) first so they
+                    // never leak into `search-index.json`, `toc.json` excerpts, or `link-previews.json` hovercards!
+                    $bodyForSearchAndExcerpt = (string)preg_replace('/\\\\?\[Note to the AI:.*?\\\\?\]/is', '', (string)$bodyWithoutFrontmatter);
                     $bodyForSearchAndExcerpt = (string)preg_replace_callback(
                         '/^[ \t]*<!--[ \t]*@(if-path|if-not-path):\s*([^>]+?)[ \t]*-->[ \t]*\R([\s\S]*?)(?:^[ \t]*<!--[ \t]*@else[ \t]*-->[ \t]*\R([\s\S]*?))?^[ \t]*<!--[ \t]*@endif[ \t]*-->[ \t]*\R?/m',
                         static fn($m) => strtolower(trim((string)$m[1])) === 'if-not-path' ? (string)$m[3] : (isset($m[4]) ? (string)$m[4] : ''),
-                        (string)$bodyWithoutFrontmatter
+                        $bodyForSearchAndExcerpt
                     );
                     $bodyForSearchAndExcerpt = (string)preg_replace_callback(
                         '/^[ \t]*:::if-path\[([^\]]+)\][ \t]*\R([\s\S]*?)(?:^[ \t]*:::else[ \t]*\R([\s\S]*?))?^[ \t]*:::endif[ \t]*\R?/m',
                         static fn($m) => isset($m[3]) ? (string)$m[3] : '',
                         $bodyForSearchAndExcerpt
                     );
-                    $cleanBody = strip_tags($bodyForSearchAndExcerpt);
+                    // Normalize LaTeX arrow macros and CommonMark ASCII punctuation escapes (`\$` -> `$`, `\#` -> `#`, etc.)
+                    // before plain-text search indexing & hovercard excerpt slicing so raw `\` never bleeds into JSON!
+                    $bodyForSearchAndExcerpt = str_replace(
+                        ['\$\rightarrow\$', '\$\leftarrow\$', '\$\uparrow\$', '\$\downarrow\$', '$\rightarrow$', '$\leftarrow$', '$\leftrightarrow$', '$\updownarrow$', '$\uparrow$', '$\downarrow$', '$\to$'],
+                        ['→', '←', '↑', '↓', '→', '←', '↔', '↕', '↑', '↓', '→'],
+                        $bodyForSearchAndExcerpt
+                    );
+                    $unescapeMdPunct = static fn(string $s): string => (string)preg_replace('/\\\\([!"#$%&\'()*+,\-.\/:;<=>?@\[\\\\\]^_`{|}~])/', '$1', $s);
+                    $cleanBody = strip_tags($unescapeMdPunct($bodyForSearchAndExcerpt));
                     $cleanBody = preg_replace('/[#_*\[\]>]/', '', $cleanBody);
                     $cleanBody = preg_replace('/\s+/', ' ', $cleanBody);
                     $cleanBody = trim($cleanBody);
@@ -1348,7 +1354,7 @@ foreach ($narrativeDirs as $narrativeDir) {
                         $proseBody = preg_replace('/\[([^\]]+)\]\([^)]*\)/', '$1', $proseBody);
                         $proseBody = preg_replace('/^#+\s+.*$/m', '', $proseBody);
                         $proseBody = preg_replace('/^---+\s*$/m', '', $proseBody);
-                        $proseBody = strip_tags($proseBody);
+                        $proseBody = strip_tags($unescapeMdPunct($proseBody));
                         $proseBody = preg_replace('/[*_`~>]/', '', $proseBody);
                         $proseBody = trim(preg_replace('/\s+/', ' ', $proseBody));
                         if (mb_strlen($proseBody) > 215) {
@@ -2345,6 +2351,58 @@ foreach ($narrativeDirs as $narrativeDir) {
         }
         echo "  [Crossroads Anti-Bleed] Verified zero cross-branch bleed across " . count($compiledPathsMap) . " Story Paths.\n";
 
+        // Step 6: Automated Cold-Start Story Crossroads Slug Registry Gate (`llms/llms-story-crossroads-slugs.txt`).
+        // Why does this gate exist?
+        //   When a cold-start AI assistant opens a session to edit an interactive Story Crossroads novel,
+        //   it needs an up-to-date master map of EVERY book slug, decision split (`crossroads[].id`),
+        //   and option/branch story-arc slug (`options[].id`)—plus what story arc each slug represents
+        //   and which `paths/<slug>/...` files and post-rejoin `<!-- @if-path: ... -->` blocks it touches.
+        //   By checking `dirname(__DIR__) . '/llms/llms-story-crossroads-slugs.txt'` on every `paige.php`
+        //   build (cross-platform across macOS, Linux, and Windows), we guarantee nobody can ever add
+        //   or rename a Crossroads split or branch slug in `crossroads.json` without updating the registry!
+        $crossroadsRegistryPath = dirname(__DIR__) . '/llms/llms-story-crossroads-slugs.txt';
+        if (!is_file($crossroadsRegistryPath)) {
+            fwrite(STDERR, "\n❌ [Story Crossroads Registry Gate Failed]: Missing '{$crossroadsRegistryPath}'.\n");
+            exit(1);
+        }
+        $crossroadsRegistryRaw = (string)file_get_contents($crossroadsRegistryPath);
+        $missingRegistrySlugs = [];
+        if (strpos($crossroadsRegistryRaw, '`' . $seriesSlug . '`') === false) {
+            $missingRegistrySlugs[] = "Book slug `{$seriesSlug}`";
+        }
+        $verifiedSplitCount = 0;
+        $verifiedOptionCount = 0;
+        foreach ($rawCxList as $regCx) {
+            $cxRegId = trim((string)($regCx['id'] ?? ''));
+            if ($cxRegId === '') {
+                continue;
+            }
+            $verifiedSplitCount++;
+            if (strpos($crossroadsRegistryRaw, '`' . $cxRegId . '`') === false) {
+                $missingRegistrySlugs[] = "Split slug `{$cxRegId}` (in {$seriesSlug}/crossroads.json)";
+            }
+            foreach (($regCx['options'] ?? []) as $regOpt) {
+                $optRegId = trim((string)($regOpt['id'] ?? ''));
+                if ($optRegId === '') {
+                    continue;
+                }
+                $verifiedOptionCount++;
+                if (strpos($crossroadsRegistryRaw, '`' . $optRegId . '`') === false) {
+                    $missingRegistrySlugs[] = "Option/arc slug `{$optRegId}` (under split `{$cxRegId}` in {$seriesSlug}/crossroads.json)";
+                }
+            }
+        }
+        if (!empty($missingRegistrySlugs)) {
+            fwrite(STDERR, "\n❌ [Story Crossroads Slug Registry Gate Failed for '{$seriesSlug}']:\n");
+            fwrite(STDERR, "   Every Story Crossroads book, split (`crossroads[].id`), and option/arc slug (`options[].id`)\n");
+            fwrite(STDERR, "   MUST be documented in `llms/llms-story-crossroads-slugs.txt` whenever added or edited:\n");
+            foreach ($missingRegistrySlugs as $ms) {
+                fwrite(STDERR, "   • Undocumented in llms/llms-story-crossroads-slugs.txt: {$ms}\n");
+            }
+            exit(1);
+        }
+        echo "  [Crossroads Registry] Verified all {$verifiedSplitCount} splits & {$verifiedOptionCount} option slugs in llms-story-crossroads-slugs.txt.\n";
+
         foreach ($rawCxList as $rawCx) {
             $cxId = trim((string)($rawCx['id'] ?? ''));
             if (!isset($compiledCrossroadsById[$cxId])) {
@@ -2390,6 +2448,29 @@ foreach ($narrativeDirs as $narrativeDir) {
                 $routeData[$trigRUrl]['noNext'] = true;
                 $routeData[$trigRUrl]['crossroads'] = $finalCx;
             }
+        }
+        // Automatically register the Full Story Map route (`/<series>/story-map`) for EVERY
+        // Story Crossroads novel so any book with `crossroads.json` gets an interactive tree view!
+        if (!empty($compiledCrossroadsList)) {
+            $storyMapRouteUrl = "/raggiesoft-books/books/{$seriesSlug}/story-map";
+            $routeData[$storyMapRouteUrl] = [
+                "view" => "pages/raggiesoft-books/books/viewer",
+                "title" => "Story Map - {$seriesTitle}",
+                "theme" => "raggiesoft-books",
+                "filePath" => "__STORY_MAP__"
+            ];
+            $allLinkPreviews['/' . $seriesSlug . '/story-map'] = [
+                'kind' => 'book',
+                'title' => "Full Story Map — {$seriesTitle}",
+                'series' => $seriesTitle,
+                'series_slug' => $seriesSlug,
+                'kicker' => $seriesTitle . ' • Story Crossroads Map',
+                'date' => count($compiledCrossroadsList) . ' ' . (count($compiledCrossroadsList) === 1 ? 'Signpost' : 'Signposts'),
+                'location' => 'Complete Branching Tree & Chapter Index',
+                'image' => '/raggiesoft-books/images/covers/og/' . $seriesSlug . '.jpg',
+                'excerpt' => "Explore every Story Crossroads signpost, route, and chapter across {$seriesTitle} in one complete tree.",
+                'url' => '/' . $seriesSlug . '/story-map'
+            ];
         }
     }
 
@@ -2746,7 +2827,15 @@ foreach ($narrativeDirs as $narrativeDir) {
         buildSeriesSevenZipPackage($seriesAssetDir, $seriesSlug);
         $ebookSizes = getSeriesEbookSizes($seriesAssetDir, $seriesSlug);
         $allEbookSizes[$seriesSlug] = $ebookSizes;
+        $seriesContentRevision = substr(hash('sha256', json_encode([
+            $seriesWordStats,
+            $ebookSizes['package_7z_bytes'] ?? 0,
+            $seriesIllustrationCount,
+            count($storyArcs),
+            count($compiledCrossroadsList ?? [])
+        ])), 0, 12);
         $generatedToc['ebook_sizes'] = $ebookSizes;
+        $generatedToc['content_revision'] = $seriesContentRevision;
         file_put_contents($tocDestFile, json_encode($generatedToc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $newRouteData['common']['ebook_sizes'] = $ebookSizes;
         file_put_contents($newRouteJsonFile, json_encode($newRouteData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -2763,6 +2852,7 @@ foreach ($narrativeDirs as $narrativeDir) {
         'first_route' => $firstRouteUrl,
         'folder' => $narrativeName,
         'hide' => isset($seriesMeta['hide']) ? $seriesMeta['hide'] : false,
+        'content_revision' => $seriesContentRevision ?? '',
         'ebook_sizes' => $ebookSizes,
         'illustration_count' => $seriesIllustrationCount,
         'story_arc_count' => count($storyArcs),
@@ -3400,6 +3490,14 @@ if (is_dir($booksSubdomainDir)) {
             } elseif ($fp === '__TOC__') {
                 // Full book Table of Contents -> `books.xml`
                 $tplMod = $getLatestIsoDate([$tocTplPath], $bookMaxMod);
+                $bookSitemapEntries[$cleanPath] = [
+                    'loc'     => $booksOrigin . $cleanPath,
+                    'lastmod' => max($bookMaxMod, $tplMod)
+                ];
+            } elseif ($fp === '__STORY_MAP__') {
+                // Full Story Crossroads Tree Map -> `books.xml`
+                $storyMapTplPath = $booksAppDir . '/sophia/story-map.php';
+                $tplMod = $getLatestIsoDate([$storyMapTplPath, $tocTplPath], $bookMaxMod);
                 $bookSitemapEntries[$cleanPath] = [
                     'loc'     => $booksOrigin . $cleanPath,
                     'lastmod' => max($bookMaxMod, $tplMod)

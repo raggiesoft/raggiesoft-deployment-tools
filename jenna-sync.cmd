@@ -22,7 +22,7 @@ REM        so clicking "Always Allow" ONCE matches every future deploy forever!
 REM        (Manual terminal runs still support `-m "Message"` as usual.)
 REM
 REM   Inputs:
-REM     - `%*`: Flags forwarded to `jenna-sync.sh` (`--push`, `--pull`, `--audit`).
+REM     - `%*`: Flags forwarded to `jenna-sync.sh` (`--push`, `--pull`, `--audit`, `--status`).
 REM   Output / Exit Code:
 REM     - Propagates Jenna's exact POSIX/MS-DOS `ERRORLEVEL` (`0`..`4`) back to
 REM       PowerShell (`$LASTEXITCODE`) and CI runners via `exit /b %ERRORLEVEL%`.

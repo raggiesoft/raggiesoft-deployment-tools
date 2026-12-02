@@ -41,6 +41,7 @@
 # Usage: ./jenna-sync.sh --push -m "Message" [-t "v1.0.0"] [--force]
 #        ./jenna-sync.sh --pull
 #        ./jenna-sync.sh --audit
+#        ./jenna-sync.sh --status
 
 # --- OS-SPECIFIC OVERRIDES (`caffeinate` Sleep Prevention on macOS) ---
 # HOW `exec` + `shift` SELF-WRAPPING WORKS IN BASH:
@@ -302,6 +303,373 @@ function finalize_jenna_exit() {
         echo "✅ JENNA EXIT STATUS: ERRORLEVEL=$ERR_SUCCESS (ERR_SUCCESS — 100% of builds, GitHub repos, and CDN assets synced)."
         exit "$ERR_SUCCESS"
     fi
+}
+
+# ============================================================================
+# 3B. MULTI-THREAD STAGE-AWARE CONCURRENCY GUARDRAIL (`ai-staging/.jenna-sync.lock`)
+# ============================================================================
+# WHY THIS EXISTS (PLAIN-ENGLISH CONCURRENCY LESSON):
+#   When multiple AI threads or terminals work in `$HOME/Developer` at the same time,
+#   two concurrent `jenna-sync.sh --push` processes would otherwise collide on
+#   `.git/index.lock`, overwrite `dist/` folders mid-build, or race on `rclone sync`.
+#
+#   Using an atomic `mkdir` mutex directory inside `$PARENT_ROOT/ai-staging/.jenna-sync.lock`
+#   works across macOS, Linux, Windows Git Bash (`Y:\`), AND inside sandboxed AI
+#   sessions where `ps` is restricted! Even better, tracking TWO distinct phases lets
+#   a second thread make the smartest decision automatically:
+#     1. `PRE_SNAPSHOT` (Preflight, QA, Sitemap, Paige, eBooks, Resume Gate — BEFORE
+#        any `git add`/`commit` or `rclone sync` has started):
+#        -> The active Jenna session WILL grab 100% of our already-saved workspace edits!
+#        -> Fold our commit note into `co_messages.txt` and SKIP the duplicate run (`exit 0`).
+#     2. `COMMITTING_AND_PUSHING` (Already past the snapshot boundary — committing/pushing
+#        individual repos or syncing the CDN, so edits to already-visited repos could be missed):
+#        -> PAUSE and wait cleanly until the active Jenna session finishes, then check
+#           `has_unsynced_workspace_changes`: if she already caught everything, skip (`exit 0`);
+#           otherwise acquire the lock and push whatever remained!
+# ============================================================================
+JENNA_LOCK_DIR="$PARENT_ROOT/ai-staging/.jenna-sync.lock"
+JENNA_LOCK_OWNER_FILE="$JENNA_LOCK_DIR/owner.env"
+JENNA_LOCK_COMSG_FILE="$JENNA_LOCK_DIR/co_messages.txt"
+JENNA_OWNS_LOCK=false
+JENNA_LOCK_STARTED_EPOCH=0
+JENNA_LOCK_MODE=""
+JENNA_SCOPE_KEY="all"
+ONLY_TARGETS=""
+EXCLUDE_TARGETS=""
+
+ACTIVE_LOCK_PID=""
+ACTIVE_LOCK_HOST=""
+ACTIVE_LOCK_MODE=""
+ACTIVE_LOCK_SCOPE="all"
+ACTIVE_LOCK_PHASE=""
+ACTIVE_LOCK_STEP=""
+ACTIVE_LOCK_STARTED=0
+ACTIVE_LOCK_HEARTBEAT=0
+
+# ============================================================================
+# TARGET / DOMAIN SCOPING ENGINE (`--only <csv>` & `--exclude <csv>`)
+# ============================================================================
+# Prevents multi-agent / multi-OS collisions (e.g., macOS pushing Books & Narratives
+# while Windows compiles RaggieSoft Studio C++20 desktop apps) by allowing Jenna to
+# build, lint, commit, and push ONLY the requested repositories or domain preset!
+#
+# Presets:
+#   - `creative`   : hub,cms,narratives,nebulae,books,lore,music,engineroom,stardust,
+#                    corporate,backstage,cedarrun,crossroads,waystation,jessica,assets
+#   - `books-only` : narratives,books,lore,crossroads,cedarrun,jessica,hub,cms,assets
+#   - `music-only` : music,engineroom,stardust,backstage,hub,assets
+#   - `desktop`    : installer-studio,accessibility-studio,storetrainer
+#   - `studio`     : installer-studio,accessibility-studio,storetrainer,a11y-web,
+#                    studio-web,dev-web,launcher,assets
+function normalize_target_token() {
+    local tok
+    tok="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    case "$tok" in
+        all|everything|"*") echo "all" ;;
+        creative|narratives-and-books|media|consumer)
+            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica assets" ;;
+        books-only|books-and-narratives|book-push)
+            echo "narratives books lore crossroads cedarrun jessica hub cms assets" ;;
+        music-only|music-push)
+            echo "music engineroom stardust backstage hub assets" ;;
+        desktop|desktop-apps)
+            echo "installer-studio accessibility-studio storetrainer" ;;
+        studio|b2b)
+            echo "installer-studio accessibility-studio storetrainer a11y-web studio-web dev-web launcher assets" ;;
+        www|raggiesoft.com|hub) echo "hub" ;;
+        stardust-engine-cms|cms) echo "cms" ;;
+        novels|raggiesoft-narratives|narratives) echo "narratives" ;;
+        nebulae|nebulae.raggiesoft.com) echo "nebulae" ;;
+        books|books.raggiesoft.com) echo "books" ;;
+        lore|lore.raggiesoft.com) echo "lore" ;;
+        music|music.raggiesoft.com) echo "music" ;;
+        engineroom|engineroom.raggiesoft.com) echo "engineroom" ;;
+        stardust|stardust.raggiesoft.com) echo "stardust" ;;
+        corporate|corporate.raggiesoft.com) echo "corporate" ;;
+        storetrainer-web|storetrainer.raggiesoft.com) echo "storetrainer-web" ;;
+        backstage|backstage.raggiesoft.com) echo "backstage" ;;
+        cedarrun|cedarrun.raggiesoft.com) echo "cedarrun" ;;
+        crossroads|crossroads.raggiesoft.com) echo "crossroads" ;;
+        waystation|waystation.raggiesoft.com) echo "waystation" ;;
+        jessica|jessica.raggiesoft.com) echo "jessica" ;;
+        launcher|launcher.raggiesoft.com) echo "launcher" ;;
+        a11y|a11y-web|accessibility-studio-web) echo "a11y-web" ;;
+        studio-web|raggiesoftstudio.com|raggiesoft-studio) echo "studio-web" ;;
+        dev-web|raggiesoft.dev|raggiesoft-dev) echo "dev-web" ;;
+        portfolio|michaelpragsdale.com) echo "portfolio" ;;
+        deployment-tools|raggiesoft-deployment-tools|tools|jenna) echo "deployment-tools" ;;
+        nginx|nginx-config) echo "nginx-config" ;;
+        storetrainer|desktop-storetrainer) echo "storetrainer" ;;
+        accessibility-studio|desktop-a11y|a11y-desktop) echo "accessibility-studio" ;;
+        installer-studio|desktop-installer-studio) echo "installer-studio" ;;
+        github-profile|profile|raggiesoft-github-profile) echo "github-profile" ;;
+        assets|cdn|raggiesoft-assets|spaces) echo "assets" ;;
+        *) echo "$tok" ;;
+    esac
+}
+
+RESOLVED_ONLY_SET=""
+RESOLVED_EXCLUDE_SET=""
+
+function init_target_scope() {
+    RESOLVED_ONLY_SET=""
+    RESOLVED_EXCLUDE_SET=""
+    local item
+    if [ -n "$ONLY_TARGETS" ]; then
+        IFS=',' read -ra raw_only <<< "$ONLY_TARGETS"
+        for item in "${raw_only[@]}"; do
+            [ -n "$item" ] && RESOLVED_ONLY_SET="$RESOLVED_ONLY_SET $(normalize_target_token "$item") "
+        done
+    fi
+    if [ -n "$EXCLUDE_TARGETS" ]; then
+        IFS=',' read -ra raw_excl <<< "$EXCLUDE_TARGETS"
+        for item in "${raw_excl[@]}"; do
+            [ -n "$item" ] && RESOLVED_EXCLUDE_SET="$RESOLVED_EXCLUDE_SET $(normalize_target_token "$item") "
+        done
+    fi
+
+    if [ -z "$ONLY_TARGETS" ] && [ -z "$EXCLUDE_TARGETS" ]; then
+        JENNA_SCOPE_KEY="all"
+    else
+        JENNA_SCOPE_KEY="$(printf '%s__excl_%s' "${ONLY_TARGETS:-all}" "${EXCLUDE_TARGETS:-none}" | tr -cs 'A-Za-z0-9_-' '-' | sed -e 's/^-//' -e 's/-$//')"
+    fi
+
+    # If a scoped run does NOT touch shared `assets` (`rclone sync`) and is not `all`,
+    # give it an isolated per-scope lock directory so e.g. `--only deployment-tools` or
+    # `--only installer-studio` never blocks or collides with a concurrent book push!
+    if [ "$JENNA_SCOPE_KEY" != "all" ] && ! target_enabled "assets"; then
+        JENNA_LOCK_DIR="$PARENT_ROOT/ai-staging/.jenna-sync-${JENNA_SCOPE_KEY}.lock"
+        JENNA_LOCK_OWNER_FILE="$JENNA_LOCK_DIR/owner.env"
+        JENNA_LOCK_COMSG_FILE="$JENNA_LOCK_DIR/co_messages.txt"
+    fi
+}
+
+function target_enabled() {
+    local slug="$1"
+    if [[ -n "$RESOLVED_EXCLUDE_SET" && "$RESOLVED_EXCLUDE_SET" == *" $slug "* ]]; then
+        return 1
+    fi
+    if [[ -z "$RESOLVED_ONLY_SET" || "$RESOLVED_ONLY_SET" == *" all "* ]]; then
+        return 0
+    fi
+    [[ "$RESOLVED_ONLY_SET" == *" $slug "* ]]
+}
+
+function any_web_or_server_target_enabled() {
+    local s
+    for s in hub cms narratives nebulae books lore music engineroom stardust corporate storetrainer-web backstage cedarrun crossroads waystation jessica launcher a11y-web studio-web dev-web portfolio nginx-config; do
+        if target_enabled "$s"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+function release_jenna_lock() {
+    if [ "$JENNA_OWNS_LOCK" = true ] && [ -d "$JENNA_LOCK_DIR" ]; then
+        rm -rf "$JENNA_LOCK_DIR" 2>/dev/null || true
+        JENNA_OWNS_LOCK=false
+    fi
+}
+trap release_jenna_lock EXIT INT TERM HUP
+
+function update_jenna_lock_state() {
+    local phase="$1"
+    local step="$2"
+    if [ "$JENNA_OWNS_LOCK" != true ] || [ ! -d "$JENNA_LOCK_DIR" ]; then
+        return 0
+    fi
+    local now_epoch cur_host tmp_file
+    now_epoch="$(date +%s)"
+    cur_host="$(hostname 2>/dev/null || echo localhost)"
+    tmp_file="$JENNA_LOCK_DIR/owner.env.tmp.$$"
+    {
+        printf 'LOCK_PID=%s\n' "$$"
+        printf 'LOCK_HOST=%s\n' "$cur_host"
+        printf 'LOCK_MODE=%s\n' "$JENNA_LOCK_MODE"
+        printf 'LOCK_SCOPE=%s\n' "$JENNA_SCOPE_KEY"
+        printf 'LOCK_PHASE=%s\n' "$phase"
+        printf 'LOCK_STEP=%s\n' "$step"
+        printf 'LOCK_STARTED_EPOCH=%s\n' "$JENNA_LOCK_STARTED_EPOCH"
+        printf 'LOCK_HEARTBEAT_EPOCH=%s\n' "$now_epoch"
+    } > "$tmp_file" 2>/dev/null && mv -f "$tmp_file" "$JENNA_LOCK_OWNER_FILE" 2>/dev/null || true
+}
+
+function read_jenna_lock_metadata() {
+    ACTIVE_LOCK_PID=""
+    ACTIVE_LOCK_HOST="unknown"
+    ACTIVE_LOCK_MODE="push"
+    ACTIVE_LOCK_SCOPE="all"
+    ACTIVE_LOCK_PHASE="COMMITTING_AND_PUSHING"
+    ACTIVE_LOCK_STEP="unknown"
+    ACTIVE_LOCK_STARTED=0
+    ACTIVE_LOCK_HEARTBEAT=0
+    if [ ! -f "$JENNA_LOCK_OWNER_FILE" ]; then
+        return 1
+    fi
+    local line key val
+    while IFS='=' read -r key val; do
+        val="${val%$'\r'}"
+        case "$key" in
+            LOCK_PID) ACTIVE_LOCK_PID="$val" ;;
+            LOCK_HOST) ACTIVE_LOCK_HOST="$val" ;;
+            LOCK_MODE) ACTIVE_LOCK_MODE="$val" ;;
+            LOCK_SCOPE) ACTIVE_LOCK_SCOPE="$val" ;;
+            LOCK_PHASE) ACTIVE_LOCK_PHASE="$val" ;;
+            LOCK_STEP) ACTIVE_LOCK_STEP="$val" ;;
+            LOCK_STARTED_EPOCH) ACTIVE_LOCK_STARTED="$val" ;;
+            LOCK_HEARTBEAT_EPOCH) ACTIVE_LOCK_HEARTBEAT="$val" ;;
+        esac
+    done < "$JENNA_LOCK_OWNER_FILE"
+    return 0
+}
+
+function check_jenna_lock_alive() {
+    local now_epoch cur_host
+    now_epoch="$(date +%s)"
+    cur_host="$(hostname 2>/dev/null || echo localhost)"
+
+    if [ -d "$JENNA_LOCK_DIR" ]; then
+        if ! read_jenna_lock_metadata; then
+            # Newly created lock dir may still be writing `owner.env` for a few milliseconds:
+            sleep 1
+            if ! read_jenna_lock_metadata; then
+                rm -rf "$JENNA_LOCK_DIR" 2>/dev/null || true
+                return 1
+            fi
+        fi
+
+        # If on the same host AND `ps` is permitted in this shell, verify PID liveness directly:
+        if [ "$ACTIVE_LOCK_HOST" = "$cur_host" ] && [ -n "$ACTIVE_LOCK_PID" ] && ps -p "$$" >/dev/null 2>&1; then
+            if ! ps -p "$ACTIVE_LOCK_PID" >/dev/null 2>&1; then
+                echo "🧹 JENNA CONCURRENCY GUARD: Reaping stale lock from exited PID $ACTIVE_LOCK_PID."
+                rm -rf "$JENNA_LOCK_DIR" 2>/dev/null || true
+                return 1
+            fi
+        fi
+
+        # Cross-VM / sandboxed safety valve: reap locks with no heartbeat for > 30 minutes (1800s):
+        if [ "$ACTIVE_LOCK_HEARTBEAT" -gt 0 ] 2>/dev/null && [ $((now_epoch - ACTIVE_LOCK_HEARTBEAT)) -gt 1800 ]; then
+            echo "🧹 JENNA CONCURRENCY GUARD: Reaping expired lock (>30m old, PID $ACTIVE_LOCK_PID on $ACTIVE_LOCK_HOST)."
+            rm -rf "$JENNA_LOCK_DIR" 2>/dev/null || true
+            return 1
+        fi
+        return 0
+    fi
+
+    # Fallback check for any pre-lock `jenna-sync.sh` process when `ps` is available:
+    if ps -axo pid=,ppid=,command= >/dev/null 2>&1; then
+        local ext_pid
+        ext_pid="$(ps -axo pid=,ppid=,command= 2>/dev/null | awk -v me="$$" -v par="$PPID" '
+            /jenna-sync\.sh/ && /--(push|pull)/ && !/--status/ && !/--audit/ {
+                if ($1 != me && $1 != par && $2 != me) { print $1; exit }
+            }
+        ')"
+        if [ -n "$ext_pid" ]; then
+            ACTIVE_LOCK_PID="$ext_pid"
+            ACTIVE_LOCK_HOST="$cur_host"
+            ACTIVE_LOCK_MODE="push"
+            ACTIVE_LOCK_PHASE="COMMITTING_AND_PUSHING"
+            ACTIVE_LOCK_STEP="external_running_process"
+            ACTIVE_LOCK_STARTED="$now_epoch"
+            ACTIVE_LOCK_HEARTBEAT="$now_epoch"
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+function has_unsynced_workspace_changes() {
+    local repo
+    local all_repos=(
+        "$HUB_ROOT" "$CMS_ROOT" "$NARRATIVES_ROOT" "$NEBULAE_ROOT" "$BOOKS_ROOT"
+        "$LORE_ROOT" "$MUSIC_ROOT" "$ENGINEROOM_ROOT" "$STARDUST_ROOT" "$CORPORATE_ROOT"
+        "$STORETRAINER_ROOT" "$BACKSTAGE_ROOT" "$CEDARRUN_ROOT" "$CROSSROADS_ROOT"
+        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
+        "$PORTFOLIO_ROOT" "$RAGGIESOFT_STUDIO_WEB_ROOT" "$RAGGIESOFT_DEV_WEB_ROOT"
+        "$DEPLOYMENT_TOOLS_ROOT" "$NGINX_CONFIG_ROOT" "$DESKTOP_STORETRAINER_ROOT"
+        "$DESKTOP_INSTALLER_STUDIO_ROOT" "$GITHUB_PROFILE_ROOT" "$ASSETS_ROOT"
+    )
+    for repo in "${all_repos[@]}"; do
+        if [ -d "$repo/.git" ]; then
+            if [ -n "$(command git "${GIT_EXTRA_ARGS[@]}" -C "$repo" status --porcelain 2>/dev/null)" ]; then
+                return 0
+            fi
+            if [ -n "$(command git "${GIT_EXTRA_ARGS[@]}" -C "$repo" log origin/main..HEAD 2>/dev/null)" ]; then
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+function show_jenna_status() {
+    if check_jenna_lock_alive; then
+        local now_epoch elapsed
+        now_epoch="$(date +%s)"
+        elapsed=$(( ACTIVE_LOCK_STARTED > 0 ? now_epoch - ACTIVE_LOCK_STARTED : 0 ))
+        echo "🟢 JENNA STATUS: RUNNING (PID $ACTIVE_LOCK_PID on $ACTIVE_LOCK_HOST • ${elapsed}s elapsed • mode=$ACTIVE_LOCK_MODE • phase=$ACTIVE_LOCK_PHASE • step=$ACTIVE_LOCK_STEP)"
+        if [ "$ACTIVE_LOCK_MODE" = "push" ] && [ "$ACTIVE_LOCK_PHASE" = "PRE_SNAPSHOT" ]; then
+            echo "   -> Advice: Active run has NOT committed repos yet; she WILL scoop up current workspace edits automatically (safe to skip duplicate --push)."
+        else
+            echo "   -> Advice: Active run is already past the snapshot point; invoking --push now will automatically PAUSE until she finishes and then sync any remaining edits."
+        fi
+    else
+        echo "⚪ JENNA STATUS: IDLE (no active Jenna sync session)."
+    fi
+}
+
+function acquire_jenna_lock() {
+    local requested_mode="$1"
+    mkdir -p "$PARENT_ROOT/ai-staging" 2>/dev/null || true
+    local announced_wait=false
+
+    while true; do
+        if ! check_jenna_lock_alive && mkdir "$JENNA_LOCK_DIR" 2>/dev/null; then
+            JENNA_OWNS_LOCK=true
+            JENNA_LOCK_STARTED_EPOCH="$(date +%s)"
+            JENNA_LOCK_MODE="$requested_mode"
+            update_jenna_lock_state "PRE_SNAPSHOT" "initializing"
+            return 0
+        fi
+
+        if check_jenna_lock_alive; then
+            # Case A: Both caller and active owner are `--push` with the SAME scope, and active owner is STILL in
+            # `PRE_SNAPSHOT` (before Step 3.9/Step 4 Git commits & CDN sync). She will scoop up
+            # 100% of our scoped files automatically! (Different `--only` scopes wait instead of skipping!)
+            if [ "$requested_mode" = "push" ] && [ "$ACTIVE_LOCK_MODE" = "push" ] && [ "$ACTIVE_LOCK_SCOPE" = "$JENNA_SCOPE_KEY" ] && [ "$ACTIVE_LOCK_PHASE" = "PRE_SNAPSHOT" ] && [ -z "$TAG_NAME" ] && [ -z "$FORCE_FLAG" ]; then
+                if [ -n "$COMMIT_MSG" ] && [ -d "$JENNA_LOCK_DIR" ]; then
+                    printf '%s\n' "$COMMIT_MSG" >> "$JENNA_LOCK_COMSG_FILE" 2>/dev/null || true
+                fi
+                echo "🤝 JENNA CONCURRENCY GUARD: Active Jenna session (PID $ACTIVE_LOCK_PID on $ACTIVE_LOCK_HOST, step=$ACTIVE_LOCK_STEP) is still in PRE_SNAPSHOT."
+                echo "   -> She hasn't snapshotted Git repos or CDN assets yet and WILL grab 100% of what we just built!"
+                echo "   -> Skipping duplicate Jenna invocation cleanly."
+                exit "$ERR_SUCCESS"
+            fi
+
+            # Case B: Active owner is already in `COMMITTING_AND_PUSHING` (or `pull`), so she may
+            # have already passed one or more repositories we edited. Pause until she finishes!
+            if [ "$announced_wait" = false ]; then
+                echo "⏳ JENNA CONCURRENCY GUARD: Active Jenna session (PID $ACTIVE_LOCK_PID on $ACTIVE_LOCK_HOST, phase=$ACTIVE_LOCK_PHASE, step=$ACTIVE_LOCK_STEP) is already past the snapshot point."
+                echo "   -> Pausing until she finishes so none of our new workspace changes get missed..."
+                announced_wait=true
+            fi
+            sleep 3
+        else
+            sleep 1
+        fi
+
+        # Once the active session finishes after we waited, check whether anything still needs pushing!
+        if [ "$announced_wait" = true ] && ! check_jenna_lock_alive; then
+            if [ "$requested_mode" = "push" ] && [ "$JENNA_SCOPE_KEY" = "all" ] && [ -z "$TAG_NAME" ] && [ -z "$FORCE_FLAG" ] && ! has_unsynced_workspace_changes; then
+                echo "✅ JENNA CONCURRENCY GUARD: The preceding Jenna session already captured and pushed 100% of workspace changes! Nothing left to push."
+                exit "$ERR_SUCCESS"
+            fi
+            echo "▶️  JENNA CONCURRENCY GUARD: Previous session finished and unsynced workspace edits remain — acquiring lock and shipping now!"
+            announced_wait=false
+        fi
+    done
 }
 
 # ============================================================================
@@ -737,11 +1105,20 @@ function auto_upgrade_nextjs_if_requested() {
 
 function show_help() {
     echo "Usage: "
-    echo "  ./jenna-sync.sh --push -m \"Commit Message\" [-t \"v1.0.0\"] [--force]"
+    echo "  ./jenna-sync.sh --push -m \"Commit Message\" [-t \"v1.0.0\"] [--force] [--only <repos|preset>] [--exclude <repos|preset>]"
     echo "  ./jenna-sync.sh --pull"
-    echo "  ./jenna-sync.sh --audit"
+    echo "  ./jenna-sync.sh --audit [--only <repos|preset>] [--exclude <repos|preset>]"
+    echo "  ./jenna-sync.sh --status"
     echo "  ./jenna-sync.sh --indexnow"
-    echo "Note: Jenna automatically tests GitHub & CDN connectivity (5s pre-flight probe) and reports back."
+    echo ""
+    echo "Scoped Multi-Session Presets (--only / --exclude):"
+    echo "  creative   : Narratives, Books, Music, Consumer Subdomains & CDN Assets (skips desktop-apps/ & Studio B2B)"
+    echo "  books-only : Narratives, Books, Lore, Crossroads, CedarRun, Jessica, Hub, CMS & CDN Assets"
+    echo "  music-only : Music, EngineRoom, Stardust, Backstage, Hub & CDN Assets"
+    echo "  studio     : Desktop Apps (installer-studio, accessibility-studio, storetrainer), raggiesoftstudio.com, raggiesoft.dev, launcher & CDN Assets"
+    echo "  desktop    : Only desktop-apps/{installer-studio,accessibility-studio,storetrainer} GitHub repos"
+    echo "  <slugs>    : Comma-separated repo slugs (e.g., --only narratives,books,assets or --only deployment-tools)"
+    echo "Note: Jenna automatically tests GitHub & CDN connectivity (5s pre-flight probe) and coordinates concurrent multi-thread runs."
 }
 
 # ============================================================================
@@ -763,15 +1140,28 @@ function show_help() {
 # If `$? -ne 0` (exit code `1`), Jenna aborts the push immediately before shipping broken code.
 function run_integrity_check() {
     echo "👱‍♀️ JENNA: QA Protocol Initiated (Routes, WCAG Alt Text & Network Mobile Headers)..."
+    local scan_web="0" scan_narr="0" scan_desktop="0" scan_tools="0"
+    if any_web_or_server_target_enabled; then scan_web="1"; fi
+    if target_enabled "narratives"; then scan_narr="1"; fi
+    if target_enabled "installer-studio" || target_enabled "accessibility-studio" || target_enabled "storetrainer"; then scan_desktop="1"; fi
+    if target_enabled "deployment-tools"; then scan_tools="1"; fi
     (
+        export JENNA_SCAN_WEB="$scan_web"
+        export JENNA_SCAN_NARR="$scan_narr"
+        export JENNA_SCAN_DESKTOP="$scan_desktop"
+        export JENNA_SCAN_TOOLS="$scan_tools"
         cd "$WORKSPACE_DIR" && php -r "
             \$serverRoot = realpath('../raggiesoft-servers') ?: realpath('..');
             \$hubRoot = realpath(\$serverRoot . '/raggiesoft.com/www') ?: realpath('../raggiesoft-hub');
             if (!\$hubRoot || !is_dir(\$hubRoot)) { exit(1); }
             \$hasErrors = false;
+            \$scanWeb = getenv('JENNA_SCAN_WEB') === '1';
+            \$scanNarr = getenv('JENNA_SCAN_NARR') === '1';
+            \$scanDesktop = getenv('JENNA_SCAN_DESKTOP') === '1';
+            \$scanTools = getenv('JENNA_SCAN_TOOLS') === '1';
             \$pattern = \$hubRoot . '/data/routes/*.json';
-            \$files = glob(\$pattern);
-            if (empty(\$files)) { exit(1); }
+            \$files = \$scanWeb ? glob(\$pattern) : [];
+            if (\$scanWeb && empty(\$files)) { exit(1); }
 
             foreach(\$files as \$f) {
                 \$filename = basename(\$f);
@@ -808,7 +1198,7 @@ function run_integrity_check() {
             \$allowedExts = ['html', 'php', 'ts', 'tsx', 'svelte', 'astro', 'vue', 'njk', 'js', 'mjs'];
             \$mobileNavHooks = ['header-navigation-panel', 'primary-navigation', 'navbarCollapse', 'music-mobile-navigation', 'stardust-sidebar'];
 
-            foreach (\$webTargets as \$propDir) {
+            foreach ((\$scanWeb ? \$webTargets : []) as \$propDir) {
                 \$relName = ltrim(str_replace('\\\\', '/', substr(\$propDir, strlen(\$serverRoot))), '/');
                 \$hasNetCss = false;
                 \$hasNetJs = false;
@@ -853,7 +1243,7 @@ function run_integrity_check() {
             // Any section dated September 11, 2001 containing image:, images:, og_image:, ogImage:,
             // inline Markdown ![alt](url), or <img> triggers an immediate fatal QA abort (exit 1).
             \$narrRoot = \$serverRoot . '/raggiesoft-narratives';
-            foreach ([\$narrRoot . '/books', \$narrRoot . '/backstage'] as \$nDir) {
+            foreach ((\$scanNarr ? [\$narrRoot . '/books', \$narrRoot . '/backstage'] : []) as \$nDir) {
                 if (!is_dir(\$nDir)) { continue; }
                 \$nIter = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(\$nDir, FilesystemIterator::SKIP_DOTS));
                 foreach (\$nIter as \$nFile) {
@@ -885,45 +1275,151 @@ function run_integrity_check() {
             //    (e.g., 'RaggieSoft Reference Portal').
             \$aiGlyphRegex = '/(?:\\bph-(?:sparkles?|magic-wand)\\b|\\bfa-(?:[a-z0-9-]+-)?sparkles?\\b|\\bfa-stars\\b|\\bbi-stars\\b|\\blucide-sparkles?\\b|\\bheroicons?-sparkles?\\b|(?:icon|iconName|name)\\s*[:=]\\s*[\\x22\\x27](?:(?:[a-z0-9-]+-)?sparkles?|stars)[\\x22\\x27]|\\x{2728})/u';
             \$unownedBrandDomainRegex = '/(?:\\blearn\\.microsoft\\.com\\b)/i';
-            \$glyphScanRoots = array_merge(
-                \$webTargets,
-                [\$narrRoot . '/books', \$narrRoot . '/backstage', \$serverRoot . '/raggiesoft-assets/engine-room-records']
-            );
+            // Part G Pre-Check: Verify local offline quarantined folders (desktop-apps/installaware & ai-staging)
+            // NEVER have a .git repo initialized inside them or at parent root.
             \$desktopRoot = realpath('../desktop-apps');
-            if (\$desktopRoot && is_dir(\$desktopRoot)) { \$glyphScanRoots[] = \$desktopRoot; }
             \$llmsRoot = realpath('../llms');
-            if (\$llmsRoot && is_dir(\$llmsRoot)) { \$glyphScanRoots[] = \$llmsRoot; }
             \$deployToolsRoot = realpath('.');
-            if (\$deployToolsRoot && is_dir(\$deployToolsRoot)) { \$glyphScanRoots[] = \$deployToolsRoot; }
+            \$parentRootReal = realpath('..');
+            foreach ([
+                (\$desktopRoot ? \$desktopRoot . '/installaware/.git' : ''),
+                (\$parentRootReal ? \$parentRootReal . '/ai-staging/.git' : ''),
+                (\$desktopRoot ? \$desktopRoot . '/.git' : ''),
+                (\$parentRootReal ? \$parentRootReal . '/.git' : '')
+            ] as \$forbiddenGitDir) {
+                if (\$forbiddenGitDir !== '' && is_dir(\$forbiddenGitDir)) {
+                    echo \"❌ FATAL QUARANTINE BREACH: Forbidden .git repository detected at [\$forbiddenGitDir]! Quarantined MIA/staging roots must NEVER be Git-tracked.\\n\";
+                    \$hasErrors = true;
+                }
+            }
 
-            \$glyphSkipDirs = ['node_modules', '.git', '.venv', 'venv', 'vendor', 'fonts', 'phosphor', 'fontawesome', 'webawesome', 'bin', 'obj', 'dist', 'build', 'out', '.output', '.next', '.svelte-kit', '.ssr-temp', 'build-tools', 'raggiesoft-vaults'];
+            \$glyphScanRoots = [];
+            if (\$scanWeb) {
+                \$glyphScanRoots = array_merge(\$glyphScanRoots, \$webTargets, [
+                    \$serverRoot . '/raggiesoft-assets/engine-room-records',
+                    \$serverRoot . '/raggiesoft-github-profile',
+                    \$serverRoot . '/stardust-engine-cms',
+                    \$serverRoot . '/nginx-config'
+                ]);
+                if (\$llmsRoot && is_dir(\$llmsRoot)) { \$glyphScanRoots[] = \$llmsRoot; }
+            }
+            if (\$scanNarr) {
+                \$glyphScanRoots[] = \$narrRoot . '/books';
+                \$glyphScanRoots[] = \$narrRoot . '/backstage';
+            }
+            if (\$scanDesktop && \$desktopRoot && is_dir(\$desktopRoot)) { \$glyphScanRoots[] = \$desktopRoot; }
+            if (\$scanTools && \$deployToolsRoot && is_dir(\$deployToolsRoot)) { \$glyphScanRoots[] = \$deployToolsRoot; }
+
+            \$glyphSkipDirs = ['node_modules', '.git', '.venv', 'venv', 'vendor', 'logs', 'fonts', 'phosphor', 'fontawesome', 'webawesome', 'bin', 'obj', 'dist', 'build', 'out', '.output', '.next', '.svelte-kit', '.ssr-temp', 'build-tools', 'raggiesoft-vaults', 'installaware', 'ai-staging', 'offline-seeds'];
             \$glyphAllowedExts = ['html', 'php', 'ts', 'tsx', 'js', 'mjs', 'svelte', 'astro', 'vue', 'njk', 'md', 'txt', 'json', 'cs', 'xaml', 'cpp', 'hpp', 'rshp', 'rsip', 'rstp', 'rssc', 'sh', 'py', 'ps1'];
+            \$forbiddenPropExts = [
+                'mia', 'miaf', 'miap', 'mpr', 'rul', 'ism', 'ipr', 'isproj', 'obl',
+                'wse', 'wsi', 'wsm', 'aip', 'suf', 'irproj', 'amsp', 'autoplay',
+                'sb7', 'sb8', 'sb10', 'sbp', 'install4j', 'iap_xml', 'iit',
+                'cptx', 'story', 'awt', 'tscproj', 'flprj', 'fltoc', 'rhpj',
+                'hmxz', 'hmxp', 'd2h', 'tbk', 'indd', 'qxp', 'ptx'
+            ];
+            \$quarantineNameRegex = '/^(?:build-mia-script|build-raggiesoft-glass-dialogs|build-content-micro-installers|.*msicode.*)/i';
+            \$quarantineContentRegex = '/(?:\\bMiaProductSpec\\b|\\bdfm\\.miaf\\b|\\bmiabuild\\.exe\\b|\\bmsicode-dfm\\b|\\bbuild-mia-script\\.py\\b|\\bbuild-raggiesoft-glass-dialogs\\.py\\b|\\bbuild-content-micro-installers\\.py\\b|\\bMSIcode\\b)/i';
+            \$propImporterClaimRegex = '/(?:--import[^\\r\\n]*\\.(?:mia|miaf|miap|mpr|rul|ism|wse|wsi|aip)\\b|\\bWiseScript\\b|(?<![A-Za-z0-9_])InstallScript(?![A-Za-z0-9_]))/i';
+            \$desktopRootNorm = \$desktopRoot ? rtrim(str_replace('\\\\', '/', \$desktopRoot), '/') : '';
 
             foreach (\$glyphScanRoots as \$gRoot) {
                 if (!\$gRoot || !is_dir(\$gRoot)) { continue; }
+                \$gRootNorm = rtrim(str_replace('\\\\', '/', \$gRoot), '/');
                 \$gDirIter = new RecursiveDirectoryIterator(\$gRoot, FilesystemIterator::SKIP_DOTS);
-                \$gFilterIter = new RecursiveCallbackFilterIterator(\$gDirIter, function (\$cur) use (\$glyphSkipDirs) {
-                    if (\$cur->isDir() && in_array(strtolower(\$cur->getFilename()), \$glyphSkipDirs, true)) {
-                        return false;
+                \$gFilterIter = new RecursiveCallbackFilterIterator(\$gDirIter, function (\$cur) use (\$glyphSkipDirs, \$gRootNorm, \$desktopRootNorm, &\$hasErrors) {
+                    if (\$cur->isDir()) {
+                        \$dn = strtolower(\$cur->getFilename());
+                        \$curNorm = str_replace('\\\\', '/', \$cur->getPathname());
+                        // Allow skipping ONLY the single local quarantined 'desktop-apps/installaware' root; ANY 'installaware' or '*msicode*' dir anywhere else is a fatal leak!
+                        if ((\$dn === 'installaware' && \$curNorm !== \$desktopRootNorm . '/installaware') || strpos(\$dn, 'msicode') !== false) {
+                            echo \"❌ FATAL QUARANTINE LEAK BLOCKED: Forbidden directory [\$curNorm] found inside a public/shipping project root!\\n\";
+                            \$hasErrors = true;
+                            return false;
+                        }
+                        if (in_array(\$dn, \$glyphSkipDirs, true)) {
+                            return false;
+                        }
                     }
                     return true;
                 });
                 foreach (new RecursiveIteratorIterator(\$gFilterIter) as \$gFile) {
                     if (!\$gFile->isFile()) { continue; }
                     \$gBase = \$gFile->getFilename();
-                    if (\$gBase === 'jenna-sync.sh' || substr(\$gBase, -8) === '.min.css' || substr(\$gBase, -7) === '.min.js') { continue; }
+                    \$gBaseLower = strtolower(\$gBase);
                     \$gExt = strtolower(\$gFile->getExtension());
+                    \$gPathNorm = str_replace('\\\\', '/', \$gFile->getPathname());
+                    \$isLegacyNonGitWinDir = (\$desktopRootNorm !== '' && strpos(\$gPathNorm, \$desktopRootNorm . '/windows/') === 0 && !is_dir(\$desktopRootNorm . '/windows/.git'));
+                    \$isLegacyRootBuildPs1 = (\$desktopRootNorm !== '' && \$gPathNorm === \$desktopRootNorm . '/build-windows-suite.ps1' && !is_dir(\$desktopRootNorm . '/.git'));
+
+                    // Part G.1 & G.2: Block forbidden proprietary project extensions & quarantined MIA filenames BEFORE extension filter!
+                    if (!\$isLegacyNonGitWinDir && !\$isLegacyRootBuildPs1) {
+                        \$isMuseumStoreTrainerWse = (\$gExt === 'wse' && stripos(\$gPathNorm, '/storetrainer/archive/pre-ai-vb6/tstoreexpress.wse') !== false);
+                        if (!\$isMuseumStoreTrainerWse && (in_array(\$gExt, \$forbiddenPropExts, true) || substr(\$gBaseLower, -9) === '.dfm.miaf')) {
+                            echo \"❌ FATAL PROPRIETARY 3RD-PARTY PROJECT FILE BLOCKED: [\$gPathNorm] (extension '.\$gExt' is permanently banned across all RaggieSoft repos & CDN)!\\n\";
+                            \$hasErrors = true;
+                            continue;
+                        }
+                        if (preg_match(\$quarantineNameRegex, \$gBase)) {
+                            echo \"❌ FATAL QUARANTINED MIA SCRIPT LEAK BLOCKED: [\$gPathNorm] matches quarantined MIA generator filename!\\n\";
+                            \$hasErrors = true;
+                            continue;
+                        }
+                    }
+
+                    if (\$gBase === 'jenna-sync.sh' || substr(\$gBase, -8) === '.min.css' || substr(\$gBase, -7) === '.min.js') { continue; }
                     if (!in_array(\$gExt, \$glyphAllowedExts, true)) { continue; }
                     \$gTxt = @file_get_contents(\$gFile->getPathname());
                     if (!is_string(\$gTxt) || \$gTxt === '') { continue; }
                     if (preg_match(\$aiGlyphRegex, \$gTxt, \$gMatch)) {
-                        \$gPathNorm = str_replace('\\\\', '/', \$gFile->getPathname());
                         echo \"❌ FATAL AI-SHORTHAND SPARKLE GLYPH FAIL: [\$gPathNorm] contains banned AI-shorthand glyph '\" . \$gMatch[0] . \"'! Replace with a domain-specific non-sparkle icon.\\n\";
                         \$hasErrors = true;
                     }
                     if (preg_match(\$unownedBrandDomainRegex, \$gTxt, \$bMatch)) {
-                        \$gPathNorm = str_replace('\\\\', '/', \$gFile->getPathname());
                         echo \"❌ FATAL UNOWNED DOMAIN / BRAND LINT FAIL: [\$gPathNorm] contains banned external domain/brand '\" . \$bMatch[0] . \"'! Use 'RaggieSoft Reference Portal' or first-party terminology instead.\\n\";
+                        \$hasErrors = true;
+                    }
+                    // Part G.3: Scan text content for leaked MIA codec signatures or proprietary 3rd-party importer claims
+                    if (!\$isLegacyNonGitWinDir && !\$isLegacyRootBuildPs1 &&
+                        !in_array(\$gBase, ['RaggieSoftCleanRoomGuard.hpp', '.gitignore', 'package-lock.json', 'llms-copyright-names.txt'], true)) {
+                        if (preg_match(\$quarantineContentRegex, \$gTxt, \$qMatch)) {
+                            echo \"❌ FATAL QUARANTINED MIA SIGNATURE LEAK BLOCKED: [\$gPathNorm] contains quarantined MIA script/codec token '\" . \$qMatch[0] . \"'!\\n\";
+                            \$hasErrors = true;
+                        }
+                        if (preg_match(\$propImporterClaimRegex, \$gTxt, \$impMatch)) {
+                            echo \"❌ FATAL PROPRIETARY 3RD-PARTY IMPORTER GUARDRAIL FAIL: [\$gPathNorm] contains banned proprietary importer/script token '\" . \$impMatch[0] . \"'!\\n\";
+                            \$hasErrors = true;
+                        }
+                    }
+                    // Part F: Catch Markdown/KaTeX backslash-dollar escapes accidentally pasted into
+                    // HTML/PHP/Svelte/Astro/Vue templates (outside PHP code blocks or inside PHP
+                    // single-quoted strings where backslash-dollar is NOT evaluated and bleeds onto pages!):
+                    if (in_array(\$gExt, ['html', 'php', 'svelte', 'astro', 'vue', 'njk'], true)) {
+                        \$htmlOnly = (\$gExt === 'php') ? (string)preg_replace('/<\\?(?:php|=)[\\s\\S]*?\\?>/i', '', \$gTxt) : \$gTxt;
+                        \$htmlOnly = (string)preg_replace('/<(?:script|style)\\b[^>]*>[\\s\\S]*?<\\/(?:script|style)>/i', '', \$htmlOnly);
+                        if (preg_match('/\\x5c\\x24[0-9]/', \$htmlOnly, \$escMatch)) {
+                            echo \"❌ FATAL LEAKED ESCAPE SEQUENCE FAIL: [\$gPathNorm] contains literal '\" . \$escMatch[0] . \"' in public HTML markup! Write plain '\$' instead.\\n\";
+                            \$hasErrors = true;
+                        }
+                        if (\$gExt === 'php' && preg_match(\"/=>\\s*'(?:[^'\\\\x5c]|\\\\x5c.)*?\\\\x5c\\\\x24[0-9]/s\", \$gTxt, \$phpSqMatch)) {
+                            echo \"❌ FATAL LEAKED PHP SINGLE-QUOTE ESCAPE FAIL: [\$gPathNorm] contains literal backslash-dollar inside a single-quoted PHP string! Write plain '\$' instead.\\n\";
+                            \$hasErrors = true;
+                        }
+                    }
+                }
+            }
+
+            // Fast filename-only scan of CDN desktop-apps & raggiesoft-studio asset trees (zero slow SMB file_get_contents):
+            foreach (((\$scanDesktop || \$scanWeb) ? [\$serverRoot . '/raggiesoft-assets/desktop-apps', \$serverRoot . '/raggiesoft-assets/raggiesoft-studio'] : []) as \$cdnDir) {
+                if (!is_dir(\$cdnDir)) { continue; }
+                foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(\$cdnDir, FilesystemIterator::SKIP_DOTS)) as \$cFile) {
+                    if (!\$cFile->isFile()) { continue; }
+                    \$cBase = \$cFile->getFilename();
+                    \$cExt = strtolower(\$cFile->getExtension());
+                    \$cNorm = str_replace('\\\\', '/', \$cFile->getPathname());
+                    if (in_array(\$cExt, \$forbiddenPropExts, true) || substr(strtolower(\$cBase), -9) === '.dfm.miaf' || preg_match(\$quarantineNameRegex, \$cBase)) {
+                        echo \"❌ FATAL CDN QUARANTINE LEAK BLOCKED: [\$cNorm] is forbidden inside public CDN assets!\\n\";
                         \$hasErrors = true;
                     }
                 }
@@ -1322,6 +1818,8 @@ PYEOF
 # any missing repo automatically) and pulls public CDN files down from DigitalOcean
 # Spaces (`do-spaces:assets.raggiesoft.com` -> `$ASSETS_ROOT`).
 function do_pull() {
+    acquire_jenna_lock "pull"
+    update_jenna_lock_state "COMMITTING_AND_PUSHING" "git_and_cdn_pull"
     echo "👱‍♀️ JENNA: On it! Bringing everything down to your machine..."
     echo "          $CONNECTION_MSG"
     run_github_preflight
@@ -1534,11 +2032,24 @@ function do_push() {
     # quote-free command `.\raggiesoft-deployment-tools\jenna-sync.cmd --push` (or
     # `./raggiesoft-deployment-tools/jenna-sync.sh --push`), Jenna reads and immediately deletes
     # that one-shot inbox file here so a stale commit message can never linger on disk.
+    local SCOPED_MSG_INBOX="$PARENT_ROOT/ai-staging/jenna-commit-msg-${JENNA_SCOPE_KEY}.txt"
     local COMMIT_MSG_INBOX="$PARENT_ROOT/ai-staging/jenna-commit-msg.txt"
-    if [[ -z "$COMMIT_MSG" && -s "$COMMIT_MSG_INBOX" ]]; then
+    if [[ -z "$COMMIT_MSG" && "$JENNA_SCOPE_KEY" != "all" && -s "$SCOPED_MSG_INBOX" ]]; then
+        COMMIT_MSG="$(tr -d '\r' < "$SCOPED_MSG_INBOX" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        rm -f "$SCOPED_MSG_INBOX"
+    elif [[ -z "$COMMIT_MSG" && -s "$COMMIT_MSG_INBOX" ]]; then
         COMMIT_MSG="$(tr -d '\r' < "$COMMIT_MSG_INBOX" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
         rm -f "$COMMIT_MSG_INBOX"
     fi
+
+    if [ "$JENNA_SCOPE_KEY" != "all" ]; then
+        echo "🎯 JENNA SCOPED PUSH: Active scope = ${JENNA_SCOPE_KEY}"
+    fi
+
+    # Stage-aware multi-thread concurrency guard:
+    # - If another Jenna `--push` is currently in `PRE_SNAPSHOT`, hands off `$COMMIT_MSG` and skips (`exit 0`).
+    # - If another Jenna is already in `COMMITTING_AND_PUSHING`, pauses until she finishes, then pushes if needed!
+    acquire_jenna_lock "push"
 
     # Require a commit message (`-m` or `ai-staging/jenna-commit-msg.txt`) or release tag (`-t`)
     if [[ -z "$COMMIT_MSG" && -z "$TAG_NAME" ]]; then
@@ -1551,6 +2062,7 @@ function do_push() {
         COMMIT_MSG="Jenna: Automated sync for release $TAG_NAME"
     fi
 
+    update_jenna_lock_state "PRE_SNAPSHOT" "github_preflight"
     run_github_preflight
 
     # --- PRE-FLIGHT RELEASE TAG COLLISION CHECK ---
@@ -1596,26 +2108,33 @@ function do_push() {
     fi
 
     # 1. QA Check (WCAG Alt Text + Missing PHP View 404 Guard)
+    update_jenna_lock_state "PRE_SNAPSHOT" "qa_and_sitemaps"
     run_integrity_check
 
     # 0. SYNC SHARED COMPONENTS LIBRARY (`command cp -rf` bypasses any `alias cp='cp -i'` prompt!)
-    echo "   -> Syncing /components-library to applications..."
-    if [ -d "$SERVER_ROOT/components-library" ]; then
-        if [ -d "$HUB_ROOT" ]; then
-            command cp -rf "$SERVER_ROOT/components-library/"* "$HUB_ROOT/includes/"
-            echo "      ✓ Synced components to raggiesoft-hub"
-        fi
-        if [ -d "$BOOKS_ROOT" ]; then
-            command cp -rf "$SERVER_ROOT/components-library/"* "$BOOKS_ROOT/includes/"
-            echo "      ✓ Synced components to raggiesoft-book-library"
+    if target_enabled "hub" || target_enabled "books"; then
+        echo "   -> Syncing /components-library to applications..."
+        if [ -d "$SERVER_ROOT/components-library" ]; then
+            if target_enabled "hub" && [ -d "$HUB_ROOT" ]; then
+                command cp -rf "$SERVER_ROOT/components-library/"* "$HUB_ROOT/includes/"
+                echo "      ✓ Synced components to raggiesoft-hub"
+            fi
+            if target_enabled "books" && [ -d "$BOOKS_ROOT" ]; then
+                command cp -rf "$SERVER_ROOT/components-library/"* "$BOOKS_ROOT/includes/"
+                echo "      ✓ Synced components to raggiesoft-book-library"
+            fi
         fi
     fi
 
     # 2. Orphan & Exposed-Draft Audit
-    run_orphan_audit
+    if target_enabled "hub"; then
+        run_orphan_audit
+    fi
 
     # 3. Generate Hub XML Sitemaps, `robots.txt`, & IndexNow Key
-    generate_sitemap
+    if target_enabled "hub"; then
+        generate_sitemap
+    fi
 
     echo "👱‍♀️ JENNA: Shipping it! Message: \"$COMMIT_MSG\""
     if [ -n "$TAG_NAME" ]; then
@@ -1632,7 +2151,9 @@ function do_push() {
     # `books/*.md` was actually modified, and skip `git add` in `raggiesoft-narratives` on Windows SMB
     # so APFS NFD filenames are never misread as deletions!
     NARRATIVES_DIRTY=true
-    if [ "$IS_WINDOWS_GIT_BASH" = true ]; then
+    if ! target_enabled "narratives"; then
+        NARRATIVES_DIRTY=false
+    elif [ "$IS_WINDOWS_GIT_BASH" = true ]; then
         if [ ! -d "$NARRATIVES_ROOT/.git" ] || [ -z "$(command git "${GIT_EXTRA_ARGS[@]}" -C "$NARRATIVES_ROOT" status --porcelain -- books/ 2>/dev/null)" ]; then
             NARRATIVES_DIRTY=false
             echo "👱‍♀️ JENNA: Narratives books/ tree is clean on Windows SMB; skipping unchanged Paige/eBook pass."
@@ -1686,6 +2207,7 @@ function do_push() {
 
     # Invoke Paige (`paige.php`) & `compile_ebooks.php` whenever Narratives changed (or on macOS/Linux):
     if [ "$NARRATIVES_DIRTY" = true ]; then
+        update_jenna_lock_state "PRE_SNAPSHOT" "paige_and_ebooks"
         echo "👱‍♀️ JENNA: Calling Paige (paige.php) to compile Narratives & Books..."
         if [ -f "$DEPLOYMENT_TOOLS_ROOT/paige.php" ]; then
             php "$DEPLOYMENT_TOOLS_ROOT/paige.php"
@@ -1718,7 +2240,7 @@ function do_push() {
     #      auto-rebuild via `build-resume.sh` (or abort if WeasyPrint/Pandoc are absent)
     #      so the live public PDF can never silently drift behind Markdown edits!
     RESUME_ASSETS_DIR="$ASSETS_ROOT/portfolio/documents/resume"
-    if [ -d "$RESUME_ASSETS_DIR" ] && [ -f "$RESUME_ASSETS_DIR/verify-pdf-508.py" ]; then
+    if (target_enabled "portfolio" || target_enabled "assets") && [ -d "$RESUME_ASSETS_DIR" ] && [ -f "$RESUME_ASSETS_DIR/verify-pdf-508.py" ]; then
         echo "👱‍♀️ JENNA: Verifying USAJOBS <= 2-Page Resume Cap, Section 508 PDF/UA-1 & Public Bucket Hygiene..."
         if compgen -G "$RESUME_ASSETS_DIR/*.doc*" > /dev/null || compgen -G "$RESUME_ASSETS_DIR/*-portal*" > /dev/null; then
             echo "🛑 JENNA: ABORTING! Private .docx/.doc or *-portal.* resume artifact detected inside public raggiesoft-assets/portfolio/documents/resume/!"
@@ -1774,24 +2296,41 @@ function do_push() {
     # when any browser or Cloudflare edge PoP requests a new `?v=...` query string right after
     # an HTML deploy, the updated CSS/JS is ALREADY live on DigitalOcean Spaces (eliminating
     # stale edge-cache race conditions!).
-    echo "   0. Pre-syncing shared CSS & JS assets to DigitalOcean Spaces CDN before HTML builds..."
-    run_cdn_preflight
-    if [ "$CAN_SYNC_CDN" = true ]; then
-        for PRE_DIR in common nebulae storetrainer; do
-            if [ -d "$ASSETS_ROOT/$PRE_DIR" ]; then
-                "$RCLONE_BIN" sync "$ASSETS_ROOT/$PRE_DIR" "do-spaces:assets.raggiesoft.com/$PRE_DIR" \
-                    --config "$RCLONE_CONF" \
-                    --exclude "._*" \
-                    --exclude ".DS_Store" \
-                    --s3-acl public-read \
-                    "${RCLONE_PERF_FLAGS[@]}"
+    # Transition concurrency lock from `PRE_SNAPSHOT` -> `COMMITTING_AND_PUSHING`!
+    # Any co-thread commit notes recorded while we were in `PRE_SNAPSHOT` are folded
+    # into `$COMMIT_MSG` right here before Step 4 commits the first repository, and any
+    # new Jenna invocation arriving AFTER this line will pause until we finish!
+    if [ -s "$JENNA_LOCK_COMSG_FILE" ]; then
+        while IFS= read -r co_line; do
+            co_line="${co_line%$'\r'}"
+            if [ -n "$co_line" ] && [[ "$COMMIT_MSG" != *"$co_line"* ]]; then
+                COMMIT_MSG="$COMMIT_MSG; $co_line"
             fi
-        done
+        done < "$JENNA_LOCK_COMSG_FILE"
+        rm -f "$JENNA_LOCK_COMSG_FILE" 2>/dev/null || true
+    fi
+    update_jenna_lock_state "COMMITTING_AND_PUSHING" "git_and_cdn_push"
+
+    if target_enabled "assets"; then
+        echo "   0. Pre-syncing shared CSS & JS assets to DigitalOcean Spaces CDN before HTML builds..."
+        run_cdn_preflight
+        if [ "$CAN_SYNC_CDN" = true ]; then
+            for PRE_DIR in common nebulae storetrainer; do
+                if [ -d "$ASSETS_ROOT/$PRE_DIR" ]; then
+                    "$RCLONE_BIN" sync "$ASSETS_ROOT/$PRE_DIR" "do-spaces:assets.raggiesoft.com/$PRE_DIR" \
+                        --config "$RCLONE_CONF" \
+                        --exclude "._*" \
+                        --exclude ".DS_Store" \
+                        --s3-acl public-read \
+                        "${RCLONE_PERF_FLAGS[@]}"
+                fi
+            done
+        fi
     fi
 
     # 4. HUB PUSH (`raggiesoft.com/www`)
-    echo "   1. Packaging the Hub..."
-    if [ -d "$HUB_ROOT" ]; then
+    if target_enabled "hub" && [ -d "$HUB_ROOT" ]; then
+        echo "   1. Packaging the Hub..."
         cd "$HUB_ROOT"
         git add .
         
@@ -1820,8 +2359,8 @@ function do_push() {
     fi
 
     # 4.5 CMS PUSH
-    echo "   -> Packaging the Stardust Engine CMS..."
-    if [ -d "$CMS_ROOT" ]; then
+    if target_enabled "cms" && [ -d "$CMS_ROOT" ]; then
+        echo "   -> Packaging the Stardust Engine CMS..."
         cd "$CMS_ROOT"
         git add .
         
@@ -1850,8 +2389,8 @@ function do_push() {
     fi
     
     # 4.6 NARRATIVES PUSH (Protected against macOS APFS NFD -> Windows SMB Unicode filename skew)
-    echo "   -> Packaging the Narratives..."
-    if [ -d "$NARRATIVES_ROOT" ] && [ "$NARRATIVES_DIRTY" = true ]; then
+    if target_enabled "narratives" && [ -d "$NARRATIVES_ROOT" ] && [ "$NARRATIVES_DIRTY" = true ]; then
+        echo "   -> Packaging the Narratives..."
         cd "$NARRATIVES_ROOT"
         git add .
         
@@ -1880,8 +2419,8 @@ function do_push() {
     fi
 
     # 4.7 NEBULAE PUSH (`nebulae.raggiesoft.com`)
-    echo "   -> Packaging the Nebulae Cosmic Observatory (nebulae.raggiesoft.com)..."
-    if [ -d "$NEBULAE_ROOT" ]; then
+    if target_enabled "nebulae" && [ -d "$NEBULAE_ROOT" ]; then
+        echo "   -> Packaging the Nebulae Cosmic Observatory (nebulae.raggiesoft.com)..."
         cd "$NEBULAE_ROOT"
         if [ -f "$NEBULAE_ROOT/package.json" ]; then
             run_non_interactive_npm run build
@@ -1917,8 +2456,8 @@ function do_push() {
     fi
 
     # 4.75 BOOKS REPO PUSH (`books.raggiesoft.com` — includes fresh route maps & sitemaps generated by `paige.php`!)
-    echo "   -> Checking Books Repo..."
-    if [ -d "$BOOKS_ROOT" ]; then
+    if target_enabled "books" && [ -d "$BOOKS_ROOT" ]; then
+        echo "   -> Checking Books Repo..."
         cd "$BOOKS_ROOT"
         git add .
         
@@ -1951,8 +2490,8 @@ function do_push() {
     #   2. Runs `npm run build` via `run_non_interactive_npm` (`< /dev/null`).
     #   3. If `$? -ne 0` (`$?` = exit code of the immediately preceding command; `-ne 0` = non-zero / failed),
     #      re-runs `auto_upgrade_nextjs_if_requested` + `npm run build` once before aborting (`exit 1`)!
-    echo "   -> Packaging the Lore Graph..."
-    if [ -d "$LORE_ROOT" ]; then
+    if target_enabled "lore" && [ -d "$LORE_ROOT" ]; then
+        echo "   -> Packaging the Lore Graph..."
         cd "$LORE_ROOT"
         
         auto_upgrade_nextjs_if_requested
@@ -1999,8 +2538,8 @@ function do_push() {
     # Runs BOTH `npm run build` (compiles the production SvelteKit bundle & service worker) AND
     # `npm run check` (`svelte-check` static TypeScript/Runes type-checker). If type-checking fails
     # (`$? -ne 0`), Jenna halts immediately (`exit 1`) so broken UI types never ship!
-    echo "   -> Packaging Engine Room Records (music.raggiesoft.com)..."
-    if [ -d "$MUSIC_ROOT" ]; then
+    if target_enabled "music" && [ -d "$MUSIC_ROOT" ]; then
+        echo "   -> Packaging Engine Room Records (music.raggiesoft.com)..."
         cd "$MUSIC_ROOT"
         
         echo "      > Compiling dynamic Engine Room Records catalog & static PWA build..."
@@ -2048,7 +2587,7 @@ function do_push() {
     #     `main` to `origin/main` for future pulls/pushes); if no, commits cleanly locally!
 
     # 4.95 ENGINE ROOM RECORDS IMPRINT PUSH (`engineroom.raggiesoft.com` — Astro 6 Static SSG)
-    if [ -d "$ENGINEROOM_ROOT" ] && [ -f "$ENGINEROOM_ROOT/package.json" ]; then
+    if target_enabled "engineroom" && [ -d "$ENGINEROOM_ROOT" ] && [ -f "$ENGINEROOM_ROOT/package.json" ]; then
         echo "   -> Packaging Engine Room Records Imprint (engineroom.raggiesoft.com)..."
         cd "$ENGINEROOM_ROOT"
         run_non_interactive_npm run build
@@ -2076,7 +2615,7 @@ function do_push() {
     fi
 
     # 4.96 THE STARDUST ENGINE PUSH (`stardust.raggiesoft.com` — Nuxt 4 + Vue 3 Static SSG)
-    if [ -d "$STARDUST_ROOT" ] && [ -f "$STARDUST_ROOT/package.json" ]; then
+    if target_enabled "stardust" && [ -d "$STARDUST_ROOT" ] && [ -f "$STARDUST_ROOT/package.json" ]; then
         echo "   -> Packaging The Stardust Engine (stardust.raggiesoft.com)..."
         cd "$STARDUST_ROOT"
         run_non_interactive_npm run build
@@ -2104,7 +2643,7 @@ function do_push() {
     fi
 
     # 4.97 RAGGIESOFT MEDIA CORPORATE HUB PUSH (`corporate.raggiesoft.com` — Bootstrap 5.3.8 Static SSG)
-    if [ -d "$CORPORATE_ROOT" ] && [ -f "$CORPORATE_ROOT/package.json" ]; then
+    if target_enabled "corporate" && [ -d "$CORPORATE_ROOT" ] && [ -f "$CORPORATE_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft Media Corporate Hub (corporate.raggiesoft.com)..."
         cd "$CORPORATE_ROOT"
         run_non_interactive_npm run build
@@ -2132,7 +2671,7 @@ function do_push() {
     fi
 
     # 4.98 RAGGIESOFT STORETRAINER PUSH (`storetrainer.raggiesoft.com` — Vanilla TypeScript + Classic Win32 CSS)
-    if [ -d "$STORETRAINER_ROOT" ] && [ -f "$STORETRAINER_ROOT/package.json" ]; then
+    if target_enabled "storetrainer-web" && [ -d "$STORETRAINER_ROOT" ] && [ -f "$STORETRAINER_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft StoreTrainer (storetrainer.raggiesoft.com)..."
         cd "$STORETRAINER_ROOT"
         run_non_interactive_npm run build
@@ -2160,7 +2699,7 @@ function do_push() {
     fi
 
     # 4.99 RAGGIESOFT BACKSTAGE PUSH (`backstage.raggiesoft.com` — Web Awesome Pro + Font Awesome Pro+ SSG & PWA)
-    if [ -d "$BACKSTAGE_ROOT" ] && [ -f "$BACKSTAGE_ROOT/package.json" ]; then
+    if target_enabled "backstage" && [ -d "$BACKSTAGE_ROOT" ] && [ -f "$BACKSTAGE_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft Backstage (backstage.raggiesoft.com)..."
         cd "$BACKSTAGE_ROOT"
         run_non_interactive_npm run build
@@ -2188,7 +2727,7 @@ function do_push() {
     fi
 
     # 4.995 CEDAR RUN LAUNCHPAD PUSH (`cedarrun.raggiesoft.com` — SolidJS + TypeScript + Vite Static SSG)
-    if [ -d "$CEDARRUN_ROOT" ] && [ -f "$CEDARRUN_ROOT/package.json" ]; then
+    if target_enabled "cedarrun" && [ -d "$CEDARRUN_ROOT" ] && [ -f "$CEDARRUN_ROOT/package.json" ]; then
         echo "   -> Packaging Cedar Run Wilderness Launchpad (cedarrun.raggiesoft.com)..."
         cd "$CEDARRUN_ROOT"
         run_non_interactive_npm run build
@@ -2216,7 +2755,7 @@ function do_push() {
     fi
 
     # 4.996 RAGGIESOFT STORY CROSSROADS PUSH (`crossroads.raggiesoft.com` — Eleventy v3 + Lit 3 + TypeScript SSG)
-    if [ -d "$CROSSROADS_ROOT" ] && [ -f "$CROSSROADS_ROOT/package.json" ]; then
+    if target_enabled "crossroads" && [ -d "$CROSSROADS_ROOT" ] && [ -f "$CROSSROADS_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft Story Crossroads (crossroads.raggiesoft.com)..."
         cd "$CROSSROADS_ROOT"
         if [ ! -d "$CROSSROADS_ROOT/node_modules" ]; then
@@ -2248,7 +2787,7 @@ function do_push() {
     fi
 
     # 4.997 UNCHARTED WAYSTATION PUSH (`waystation.raggiesoft.com` — Mithril.js + TypeScript Hyperscript SSG)
-    if [ -d "$WAYSTATION_ROOT" ] && [ -f "$WAYSTATION_ROOT/package.json" ]; then
+    if target_enabled "waystation" && [ -d "$WAYSTATION_ROOT" ] && [ -f "$WAYSTATION_ROOT/package.json" ]; then
         echo "   -> Packaging The Uncharted Waystation (waystation.raggiesoft.com)..."
         cd "$WAYSTATION_ROOT"
         if [ ! -d "$WAYSTATION_ROOT/node_modules" ]; then
@@ -2280,7 +2819,7 @@ function do_push() {
     fi
 
     # 4.998 JESSICA SANCTUARY GUIDE PUSH (`jessica.raggiesoft.com` — Preact 10 + Signals + TypeScript + Vite Static SSG)
-    if [ -d "$JESSICA_ROOT" ] && [ -f "$JESSICA_ROOT/package.json" ]; then
+    if target_enabled "jessica" && [ -d "$JESSICA_ROOT" ] && [ -f "$JESSICA_ROOT/package.json" ]; then
         echo "   -> Packaging Jessica — Keeper of the House (jessica.raggiesoft.com)..."
         cd "$JESSICA_ROOT"
         if [ ! -d "$JESSICA_ROOT/node_modules" ]; then
@@ -2312,7 +2851,7 @@ function do_push() {
     fi
 
     # 4.999 RAGGIESOFT LAUNCHER PUSH (`launcher.raggiesoft.com` — Fluent UI Web Components + TypeScript + Vite Static SSG)
-    if [ -d "$LAUNCHER_ROOT" ] && [ -f "$LAUNCHER_ROOT/package.json" ]; then
+    if target_enabled "launcher" && [ -d "$LAUNCHER_ROOT" ] && [ -f "$LAUNCHER_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft Launcher Portal (launcher.raggiesoft.com)..."
         cd "$LAUNCHER_ROOT"
         if [ ! -d "$LAUNCHER_ROOT/node_modules" ]; then
@@ -2349,7 +2888,7 @@ function do_push() {
 
     # 4.9995 RAGGIESOFT ACCESSIBILITY STUDIO SUB-APP BUILD (`raggiesoftstudio.com/accessibility-studio`, `301` target of `a11y.raggiesoft.com` — IBM Carbon + TS + Vite SSG)
     A11Y_SUBAPP_DIRTY=false
-    if [ -d "$A11Y_ROOT" ] && [ -f "$A11Y_ROOT/package.json" ]; then
+    if target_enabled "a11y-web" && [ -d "$A11Y_ROOT" ] && [ -f "$A11Y_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft Accessibility Studio Sub-Portal (raggiesoftstudio.com/accessibility-studio)..."
         cd "$A11Y_ROOT"
         if [ -n "$(command git "${GIT_EXTRA_ARGS[@]}" status --porcelain 2>/dev/null)" ] || [ ! -d "$A11Y_ROOT/dist" ]; then
@@ -2389,7 +2928,7 @@ function do_push() {
     fi
 
     # 4.9996 RAGGIESOFT STUDIO PORTAL PUSH (`raggiesoftstudio.com` + `/accessibility-studio` + `installwithoutlimits.com` & `a11y.raggiesoft.com` 301s)
-    if [ -d "$RAGGIESOFT_STUDIO_WEB_ROOT" ] && [ -f "$RAGGIESOFT_STUDIO_WEB_ROOT/package.json" ]; then
+    if target_enabled "studio-web" && [ -d "$RAGGIESOFT_STUDIO_WEB_ROOT" ] && [ -f "$RAGGIESOFT_STUDIO_WEB_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft Studio Portal (raggiesoftstudio.com + /accessibility-studio)..."
         cd "$RAGGIESOFT_STUDIO_WEB_ROOT"
         if [ ! -d "$RAGGIESOFT_STUDIO_WEB_ROOT/node_modules" ]; then
@@ -2431,7 +2970,7 @@ function do_push() {
     fi
 
     # 4.9997 RAGGIESOFT DEVELOPER HUB PUSH (`raggiesoft.dev` — Alpine.js + TS + Vite Static SSG)
-    if [ -d "$RAGGIESOFT_DEV_WEB_ROOT" ] && [ -f "$RAGGIESOFT_DEV_WEB_ROOT/package.json" ]; then
+    if target_enabled "dev-web" && [ -d "$RAGGIESOFT_DEV_WEB_ROOT" ] && [ -f "$RAGGIESOFT_DEV_WEB_ROOT/package.json" ]; then
         echo "   -> Packaging RaggieSoft Developer Hub (raggiesoft.dev)..."
         cd "$RAGGIESOFT_DEV_WEB_ROOT"
         if [ ! -d "$RAGGIESOFT_DEV_WEB_ROOT/node_modules" ]; then
@@ -2468,8 +3007,8 @@ function do_push() {
 
 
     # 4.10 PORTFOLIO PUSH (`michaelpragsdale.com` — Angular 19 Zoneless Build)
-    echo "   -> Packaging Executive Systems Architect Dossier (michaelpragsdale.com)..."
-    if [ -d "$PORTFOLIO_ROOT" ]; then
+    if target_enabled "portfolio" && [ -d "$PORTFOLIO_ROOT" ]; then
+        echo "   -> Packaging Executive Systems Architect Dossier (michaelpragsdale.com)..."
         cd "$PORTFOLIO_ROOT"
 
         echo "      > Compiling Angular 19 Zoneless static build..."
@@ -2522,8 +3061,8 @@ function do_push() {
     fi
 
     # 4.11 DEPLOYMENT TOOLS PUSH (`/raggiesoft-deployment-tools` — syncs Jenna, Sarah, Paige, & Harper to GitHub!)
-    echo "   -> Packaging Deployment Tools (/raggiesoft-deployment-tools)..."
-    if [ -d "$DEPLOYMENT_TOOLS_ROOT/.git" ]; then
+    if target_enabled "deployment-tools" && [ -d "$DEPLOYMENT_TOOLS_ROOT/.git" ]; then
+        echo "   -> Packaging Deployment Tools (/raggiesoft-deployment-tools)..."
         cd "$DEPLOYMENT_TOOLS_ROOT"
         git add .
 
@@ -2545,8 +3084,8 @@ function do_push() {
     fi
 
     # 4.12 NGINX CONFIG PUSH (`/nginx-config` — picked up atomically by Sarah's `sync_nginx_vhosts`!)
-    echo "   -> Packaging Nginx Configurations (/nginx-config)..."
-    if [ -d "$NGINX_CONFIG_ROOT/.git" ]; then
+    if target_enabled "nginx-config" && [ -d "$NGINX_CONFIG_ROOT/.git" ]; then
+        echo "   -> Packaging Nginx Configurations (/nginx-config)..."
         cd "$NGINX_CONFIG_ROOT"
         git add .
 
@@ -2568,8 +3107,8 @@ function do_push() {
     fi
 
     # 4.13 DESKTOP STORETRAINER REPOSITORY PUSH (`/desktop-apps/storetrainer` -> github.com/raggiesoft/storetrainer)
-    echo "   -> Packaging Desktop StoreTrainer Repository (/desktop-apps/storetrainer)..."
-    if [ -d "$DESKTOP_STORETRAINER_ROOT/.git" ]; then
+    if target_enabled "storetrainer" && [ -d "$DESKTOP_STORETRAINER_ROOT/.git" ]; then
+        echo "   -> Packaging Desktop StoreTrainer Repository (/desktop-apps/storetrainer)..."
         cd "$DESKTOP_STORETRAINER_ROOT"
         # Non-interactive .NET 11 pre-push compile check if dotnet SDK is installed locally
         if [ -f "$DESKTOP_STORETRAINER_ROOT/dotnet-v2.0/StoreTrainer/StoreTrainer.csproj" ]; then
@@ -2631,8 +3170,8 @@ function do_push() {
     fi
 
     # 4.14 DESKTOP ACCESSIBILITY STUDIO IDE REPOSITORY PUSH (`/desktop-apps/accessibility-studio` -> github.com/raggiesoft/accessibility-studio)
-    echo "   -> Packaging RaggieSoft Accessibility Studio IDE Repository (/desktop-apps/accessibility-studio)..."
-    if [ -d "$DESKTOP_A11Y_STUDIO_ROOT/.git" ]; then
+    if target_enabled "accessibility-studio" && [ -d "$DESKTOP_A11Y_STUDIO_ROOT/.git" ]; then
+        echo "   -> Packaging RaggieSoft Accessibility Studio IDE Repository (/desktop-apps/accessibility-studio)..."
         cd "$DESKTOP_A11Y_STUDIO_ROOT"
         if [ -f "$DESKTOP_A11Y_STUDIO_ROOT/RaggieSoftAccessibilityStudio.slnx" ]; then
             local DOTNET_BIN=""
@@ -2700,8 +3239,8 @@ function do_push() {
 
     # 4.15 PUBLIC RAGGIESOFT INSTALLER STUDIO REPOSITORY PUSH (`/desktop-apps/installer-studio` -> github.com/raggiesoft/installer-studio)
     # Note: Legacy vendor interoperability tools remain strictly offline/private and are NEVER pushed by Jenna.
-    echo "   -> Packaging Public RaggieSoft Installer Studio Repository (/desktop-apps/installer-studio)..."
-    if [ -d "$DESKTOP_INSTALLER_STUDIO_ROOT/.git" ]; then
+    if target_enabled "installer-studio" && [ -d "$DESKTOP_INSTALLER_STUDIO_ROOT/.git" ]; then
+        echo "   -> Packaging Public RaggieSoft Installer Studio Repository (/desktop-apps/installer-studio)..."
         cd "$DESKTOP_INSTALLER_STUDIO_ROOT"
         git add -A
 
@@ -2723,8 +3262,8 @@ function do_push() {
     fi
 
     # 4.16 GITHUB PROFILE SPOTLIGHT REPOSITORY PUSH (`/raggiesoft-servers/raggiesoft-github-profile` -> github.com/raggiesoft/raggiesoft)
-    echo "   -> Packaging GitHub Profile Spotlight Repository (raggiesoft/raggiesoft)..."
-    if [ -d "$GITHUB_PROFILE_ROOT/.git" ]; then
+    if target_enabled "github-profile" && [ -d "$GITHUB_PROFILE_ROOT/.git" ]; then
+        echo "   -> Packaging GitHub Profile Spotlight Repository (raggiesoft/raggiesoft)..."
         cd "$GITHUB_PROFILE_ROOT"
         git add -A
         if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
@@ -2743,156 +3282,149 @@ function do_push() {
         fi
     fi
 
-    # 5. ASSETS REPOSITORY PUSH (`raggiesoft-assets` -> GitHub)
-    echo "   2. Packaging the Assets Repository..."
-    cd "$ASSETS_ROOT"
-    
-    echo "      > Building Stardust Engine Assets..."
-    # Re-verify `.min.css` and `.min.js` right before staging `raggiesoft-assets`
-    php -r '
-        $dir = "'"$ASSETS_ROOT"'/stardust-engine-library";
-        if (is_dir($dir)) {
-            $css = "";
-            foreach(glob("$dir/css/src/*.css") as $file) { $css .= file_get_contents($file); }
-            $css = preg_replace("!/\*[^*]*\*+([^/][^*]*\*+)*/!", "", $css);
-            $css = str_replace(array("\r\n", "\r", "\n", "\t", "  ", "    ", "    "), "", $css);
-            file_put_contents("$dir/css/stardust-engine.min.css", $css);
-            foreach(glob("$dir/css/src/theme-*.css") as $file) {
-                $name = basename($file, ".css");
-                $tcss = file_get_contents($file);
-                $tcss = preg_replace("!/\*[^*]*\*+([^/][^*]*\*+)*/!", "", $tcss);
-                $tcss = str_replace(array("
+    # 5. ASSETS REPOSITORY PUSH (`raggiesoft-assets` -> GitHub) + 6. DIGITALOCEAN SPACES CDN SYNC
+    if target_enabled "assets" && [ -d "$ASSETS_ROOT" ]; then
+        echo "   2. Packaging the Assets Repository..."
+        cd "$ASSETS_ROOT"
+        
+        echo "      > Building Stardust Engine Assets..."
+        # Re-verify `.min.css` and `.min.js` right before staging `raggiesoft-assets`
+        php -r '
+            $dir = "'"$ASSETS_ROOT"'/stardust-engine-library";
+            if (is_dir($dir)) {
+                $css = "";
+                foreach(glob("$dir/css/src/*.css") as $file) { $css .= file_get_contents($file); }
+                $css = preg_replace("!/\*[^*]*\*+([^/][^*]*\*+)*/!", "", $css);
+                $css = str_replace(array("\r\n", "\r", "\n", "\t", "  ", "    ", "    "), "", $css);
+                file_put_contents("$dir/css/stardust-engine.min.css", $css);
+                foreach(glob("$dir/css/src/theme-*.css") as $file) {
+                    $name = basename($file, ".css");
+                    $tcss = file_get_contents($file);
+                    $tcss = preg_replace("!/\*[^*]*\*+([^/][^*]*\*+)*/!", "", $tcss);
+                    $tcss = str_replace(array("
 ", "
 ", "
 ", "	", "  ", "    ", "    "), "", $tcss);
-                file_put_contents("$dir/css/" . $name . ".min.css", $tcss);
+                    file_put_contents("$dir/css/" . $name . ".min.css", $tcss);
+                }
+                
+                foreach(glob("$dir/js/src/*.js") as $file) {
+                    $name = basename($file, ".js");
+                    $js = file_get_contents($file);
+                    $js = preg_replace("!/\*[^*]*\*+([^/][^*]*\*+)*/!", "", $js);
+                    $js = preg_replace("/^[ \t]+/m", "", $js);
+                    $js = preg_replace("/\n+/", "\n", $js);
+                    file_put_contents("$dir/js/" . $name . ".min.js", $js);
+                }
             }
-            
-            foreach(glob("$dir/js/src/*.js") as $file) {
-                $name = basename($file, ".js");
-                $js = file_get_contents($file);
-                $js = preg_replace("!/\*[^*]*\*+([^/][^*]*\*+)*/!", "", $js);
-                $js = preg_replace("/^[ \t]+/m", "", $js);
-                $js = preg_replace("/\n+/", "\n", $js);
-                file_put_contents("$dir/js/" . $name . ".min.js", $js);
-            }
-        }
-    '
-    
-    echo "      > Indexing files (Verbose mode active)..."
-    git add -v .
-    
-    if ! git diff-index --quiet HEAD --; then
-        echo "      > Committing changes..."
-        git commit -m "$COMMIT_MSG"
-        echo "      > Pushing to remote..."
-        git push $FORCE_FLAG --progress origin main
-        echo "      ✓ Workspace synced to GitHub."
-    elif [ "$(git log origin/main..HEAD 2>/dev/null)" ]; then
-        echo "      ⚠️  Found pending commits. Pushing now..."
-        git push $FORCE_FLAG --progress origin main
-        echo "      ✓ Pending workspace changes sent to GitHub."
-    else
-        echo "      (Assets repo looks unchanged.)"
-        if [ -n "$FORCE_FLAG" ]; then
-            echo "      ⚠️  Force pushing anyway..."
+        '
+        
+        echo "      > Indexing files (Verbose mode active)..."
+        git add -v .
+        
+        if ! git diff-index --quiet HEAD --; then
+            echo "      > Committing changes..."
+            git commit -m "$COMMIT_MSG"
+            echo "      > Pushing to remote..."
             git push $FORCE_FLAG --progress origin main
-        fi
-    fi
-    
-    # 6. DIGITALOCEAN SPACES CDN SYNC (`rclone sync "$ASSETS_ROOT" do-spaces:assets.raggiesoft.com`)
-    # HOW `rclone sync` & SECURITY EXCLUSIONS WORK:
-    #   - `rclone sync <source> <dest>` makes the S3/Spaces bucket `assets.raggiesoft.com`
-    #     an exact 1:1 mirror of `$ASSETS_ROOT`—uploading new/modified files AND pruning deleted ones!
-    #   - `--s3-acl public-read` marks uploaded images, 128k MP3s, and eBooks world-readable over HTTPS.
-    #   - `--exclude "/.git/**"`, `--exclude "**/vault/**"`, and `--exclude "**/master-wav/**"`
-    #     guarantee internal Git history and lossless studio master audio NEVER reach public CDN storage!
-    echo "   3. Beaming public web assets to the CDN (Vaults & Master-WAVs excluded)..."
-    run_cdn_preflight
-    if [ "$CAN_SYNC_CDN" = true ]; then
-        "$RCLONE_BIN" sync "$ASSETS_ROOT" do-spaces:assets.raggiesoft.com \
-            --config "$RCLONE_CONF" \
-            --exclude "/_workspace/**" \
-            --exclude "/ai-staging/**" \
-            --exclude "**/ai-staging/**" \
-            --exclude "/.git/**" \
-            --exclude "**/vault/**" \
-            --exclude "**/vault-*/**" \
-            --exclude "**/master-wav/**" \
-            --exclude ".gitignore" \
-            --exclude ".DS_Store" \
-            --exclude "desktop.ini" \
-            --exclude "Thumbs.db" \
-            --exclude "._*" \
-            --s3-acl public-read \
-            "${RCLONE_PERF_FLAGS[@]}"
-        if [ $? -ne 0 ]; then
-            CDN_SYNC_HAD_ERROR=true
-            echo "⚠️  JENNA: DigitalOcean Spaces rclone sync reported an error."
+            echo "      ✓ Workspace synced to GitHub."
+        elif [ "$(git log origin/main..HEAD 2>/dev/null)" ]; then
+            echo "      ⚠️  Found pending commits. Pushing now..."
+            git push $FORCE_FLAG --progress origin main
+            echo "      ✓ Pending workspace changes sent to GitHub."
         else
-            echo "👱‍♀️ JENNA: Success! All public assets are synced 1:1 on the CDN (stale files pruned), and your local vaults remain safely off DigitalOcean Spaces. Sarah will pick this up shortly."
-            # ====================================================================
-            # 6b. AUTOMATIC CLOUDFLARE EDGE CACHE PURGE (`assets.raggiesoft.com` + Web Zones)
-            # ====================================================================
-            # WHY THIS MATTERS (PLAIN-ENGLISH CDN CACHING LESSON):
-            #   `assets.raggiesoft.com` sits behind Cloudflare's Orange-Cloud proxy
-            #   (`CNAME -> nyc3.digitaloceanspaces.com`). Without an edge cache purge,
-            #   Cloudflare data centers can keep serving an older cached `.exe`, `.msi`,
-            #   `.css`, or `.js` binary for hours even after `rclone sync` updates S3—
-            #   which would trip `Setup.exe`'s cryptographic `SHA-256` verification!
-            #   Passing the 32-hex Zone IDs directly skips slow domain-lookup pagination
-            #   and `--force` ensures zero interactive prompts in automated pipelines.
-            # ====================================================================
-            CF_CLI_BIN=""
-            if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
-                # Prefer the POSIX `#!/bin/sh` shim (`$APPDATA/npm/cf`) over `cf.cmd` so GNU `timeout` (`execvp`) can invoke it directly:
-                if [ -n "$APPDATA" ] && [ -f "$(cygpath -u "$APPDATA")/npm/cf" ]; then
-                    CF_CLI_BIN="$(cygpath -u "$APPDATA")/npm/cf"
-                elif command -v cf >/dev/null 2>&1; then
-                    CF_CLI_BIN="$(type -P cf)"
-                fi
+            echo "      (Assets repo looks unchanged.)"
+            if [ -n "$FORCE_FLAG" ]; then
+                echo "      ⚠️  Force pushing anyway..."
+                git push $FORCE_FLAG --progress origin main
+            fi
+        fi
+        
+        # 6. DIGITALOCEAN SPACES CDN SYNC (`rclone sync "$ASSETS_ROOT" do-spaces:assets.raggiesoft.com`)
+        update_jenna_lock_state "COMMITTING_AND_PUSHING" "cdn_rclone_and_purge"
+        echo "   3. Beaming public web assets to the CDN (Vaults & Master-WAVs excluded)..."
+        run_cdn_preflight
+        if [ "$CAN_SYNC_CDN" = true ]; then
+            "$RCLONE_BIN" sync "$ASSETS_ROOT" do-spaces:assets.raggiesoft.com \
+                --config "$RCLONE_CONF" \
+                --exclude "/_workspace/**" \
+                --exclude "/ai-staging/**" \
+                --exclude "**/ai-staging/**" \
+                --exclude "**/installaware/**" \
+                --exclude "**/*msicode*/**" \
+                --exclude "*.mia" \
+                --exclude "*.miaf" \
+                --exclude "*.miap" \
+                --exclude "*.mpr" \
+                --exclude "*.rul" \
+                --exclude "*.ism" \
+                --exclude "*.wse" \
+                --exclude "*.wsi" \
+                --exclude "*.aip" \
+                --exclude "/.git/**" \
+                --exclude "**/vault/**" \
+                --exclude "**/vault-*/**" \
+                --exclude "**/master-wav/**" \
+                --exclude ".gitignore" \
+                --exclude ".DS_Store" \
+                --exclude "desktop.ini" \
+                --exclude "Thumbs.db" \
+                --exclude "._*" \
+                --s3-acl public-read \
+                "${RCLONE_PERF_FLAGS[@]}"
+            if [ $? -ne 0 ]; then
+                CDN_SYNC_HAD_ERROR=true
+                echo "⚠️  JENNA: DigitalOcean Spaces rclone sync reported an error."
             else
-                if command -v cf >/dev/null 2>&1; then
-                    CF_CLI_BIN="$(type -P cf)"
-                elif command -v cloudflare >/dev/null 2>&1; then
-                    CF_CLI_BIN="$(type -P cloudflare)"
-                fi
-            fi
-
-            if [ -n "$CF_CLI_BIN" ]; then
-                echo "👱‍♀️ JENNA: Purging Cloudflare edge caches (assets.raggiesoft.com + primary web zones)..."
-                CF_PURGE_TMP="${TMPDIR:-/tmp}/jenna-cf-purge-$$.json"
-                printf '{"purge_everything":true}\n' > "$CF_PURGE_TMP"
-                CF_PURGE_ARG="$CF_PURGE_TMP"
+                echo "👱‍♀️ JENNA: Success! All public assets are synced 1:1 on the CDN (stale files pruned), and your local vaults remain safely off DigitalOcean Spaces. Sarah will pick this up shortly."
+                CF_CLI_BIN=""
                 if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
-                    CF_PURGE_ARG="$(cygpath -w "$CF_PURGE_TMP")"
-                fi
-                # Purge the 4 active software & asset Cloudflare zones by 32-hex ID:
-                # - 979ea3c457a16391f3788e6638240e61 = raggiesoft.com (+ assets.raggiesoft.com & *.raggiesoft.com)
-                # - 6f94bbbadae52531c939a58c42500221 = raggiesoftstudio.com
-                # - f3605214b95221ff04b9ed83120a0f1b = raggiesoft.dev
-                # - 00e401676b786ca147b1194e8ed6f981 = michaelpragsdale.com
-                for CF_ZONE_SPEC in \
-                    "979ea3c457a16391f3788e6638240e61:raggiesoft.com + assets.raggiesoft.com" \
-                    "6f94bbbadae52531c939a58c42500221:raggiesoftstudio.com" \
-                    "f3605214b95221ff04b9ed83120a0f1b:raggiesoft.dev" \
-                    "00e401676b786ca147b1194e8ed6f981:michaelpragsdale.com"; do
-                    CF_ZID="${CF_ZONE_SPEC%%:*}"
-                    CF_ZLABEL="${CF_ZONE_SPEC#*:}"
-                    if run_with_timeout 30 "$CF_CLI_BIN" cache purge --zone "$CF_ZID" --body "@$CF_PURGE_ARG" --force --quiet >/dev/null 2>&1; then
-                        echo "      ✓ Purged Cloudflare edge cache: $CF_ZLABEL"
-                    else
-                        echo "      ℹ️  Skipped Cloudflare purge for $CF_ZLABEL (cf auth offline or timed out)."
+                    if [ -n "$APPDATA" ] && [ -f "$(cygpath -u "$APPDATA")/npm/cf" ]; then
+                        CF_CLI_BIN="$(cygpath -u "$APPDATA")/npm/cf"
+                    elif command -v cf >/dev/null 2>&1; then
+                        CF_CLI_BIN="$(type -P cf)"
                     fi
-                done
-                rm -f "$CF_PURGE_TMP"
+                else
+                    if command -v cf >/dev/null 2>&1; then
+                        CF_CLI_BIN="$(type -P cf)"
+                    elif command -v cloudflare >/dev/null 2>&1; then
+                        CF_CLI_BIN="$(type -P cloudflare)"
+                    fi
+                fi
+
+                if [ -n "$CF_CLI_BIN" ]; then
+                    echo "👱‍♀️ JENNA: Purging Cloudflare edge caches (assets.raggiesoft.com + primary web zones)..."
+                    CF_PURGE_TMP="${TMPDIR:-/tmp}/jenna-cf-purge-$$.json"
+                    printf '{"purge_everything":true}\n' > "$CF_PURGE_TMP"
+                    CF_PURGE_ARG="$CF_PURGE_TMP"
+                    if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
+                        CF_PURGE_ARG="$(cygpath -w "$CF_PURGE_TMP")"
+                    fi
+                    for CF_ZONE_SPEC in \
+                        "979ea3c457a16391f3788e6638240e61:raggiesoft.com + assets.raggiesoft.com" \
+                        "6f94bbbadae52531c939a58c42500221:raggiesoftstudio.com" \
+                        "f3605214b95221ff04b9ed83120a0f1b:raggiesoft.dev" \
+                        "00e401676b786ca147b1194e8ed6f981:michaelpragsdale.com"; do
+                        CF_ZID="${CF_ZONE_SPEC%%:*}"
+                        CF_ZLABEL="${CF_ZONE_SPEC#*:}"
+                        if run_with_timeout 30 "$CF_CLI_BIN" cache purge --zone "$CF_ZID" --body "@$CF_PURGE_ARG" --force --quiet >/dev/null 2>&1; then
+                            echo "      ✓ Purged Cloudflare edge cache: $CF_ZLABEL"
+                        else
+                            echo "      ℹ️  Skipped Cloudflare purge for $CF_ZLABEL (cf auth offline or timed out)."
+                        fi
+                    done
+                    rm -f "$CF_PURGE_TMP"
+                fi
             fi
+        else
+            echo "👱‍♀️ JENNA: Finished! Code/narratives are committed (and pushed if GitHub was reachable); CDN sync was skipped because DigitalOcean Spaces is blocked on this WiFi."
         fi
     else
-        echo "👱‍♀️ JENNA: Finished! Code/narratives are committed (and pushed if GitHub was reachable); CDN sync was skipped because DigitalOcean Spaces is blocked on this WiFi."
+        echo "   -> (Assets & DigitalOcean Spaces sync skipped — outside active --only / --exclude scope.)"
     fi
-    # Wake Sarah over SSH for immediate live server deployment & ping IndexNow search engines
-    if [ "$CAN_PUSH_GITHUB" = true ]; then
+
+    # Wake Sarah over SSH for immediate live server deployment & ping IndexNow search engines ONLY when web/server/asset repos were pushed!
+    if [ "$CAN_PUSH_GITHUB" = true ] && (any_web_or_server_target_enabled || target_enabled "assets"); then
         trigger_remote_sarah_deploy
         submit_indexnow_pings
     fi
@@ -2913,8 +3445,13 @@ while [[ "$#" -gt 0 ]]; do
         --push) ACTION="push" ;;
         --pull) ACTION="pull" ;;
         --audit) ACTION="audit" ;;
+        --status) ACTION="status" ;;
         --indexnow) ACTION="indexnow" ;;
         --force) FORCE_FLAG="--force" ;;
+        --only|--scope) ONLY_TARGETS="${ONLY_TARGETS:+$ONLY_TARGETS,}$2"; shift ;;
+        --only=*|--scope=*) ONLY_TARGETS="${ONLY_TARGETS:+$ONLY_TARGETS,}${1#*=}" ;;
+        --exclude|--skip) EXCLUDE_TARGETS="${EXCLUDE_TARGETS:+$EXCLUDE_TARGETS,}$2"; shift ;;
+        --exclude=*|--skip=*) EXCLUDE_TARGETS="${EXCLUDE_TARGETS:+$EXCLUDE_TARGETS,}${1#*=}" ;;
         --msg|-m) COMMIT_MSG="$2"; shift ;;
         --msg-file)
             if [[ -f "$2" ]]; then
@@ -2928,6 +3465,8 @@ while [[ "$#" -gt 0 ]]; do
     shift
 done
 
+init_target_scope
+
 # `-P` = live progress readout, `--transfers=8` = 8 parallel S3 file streams at once
 RCLONE_PERF_FLAGS=(-P --transfers=8 --contimeout=5s --timeout=15s --retries=1 --low-level-retries=1)
 CONNECTION_MSG="🚀 AUTOMATIC PRE-FLIGHT MODE: 5-second GitHub & CDN connection tests active."
@@ -2936,7 +3475,8 @@ CONNECTION_MSG="🚀 AUTOMATIC PRE-FLIGHT MODE: 5-second GitHub & CDN connection
 case "$ACTION" in
     pull) do_pull ;;
     push) do_push ;;
-    audit) run_integrity_check; run_orphan_audit ;;
+    audit) run_integrity_check; if target_enabled "hub"; then run_orphan_audit; fi ;;
+    status) show_jenna_status ;;
     indexnow) submit_indexnow_pings ;;
     *) show_help ;;
 esac
