@@ -787,24 +787,41 @@ function run_github_preflight() {
 # kills the probe at 5.0s and sets `CAN_SYNC_CDN=false` so `rclone` never hangs!
 function run_cdn_preflight() {
     echo "👱‍♀️ JENNA: Running 5-second DigitalOcean Spaces CDN pre-flight check..."
-    if run_with_timeout 5 "$RCLONE_BIN" lsf do-spaces:assets.raggiesoft.com/common \
+    local preflight_err=""
+    # Pass 1: Standard dual-stack probe against `/common` (~80 files, matches RCLONE_PERF_FLAGS transport)
+    if preflight_err="$(run_with_timeout 6 "$RCLONE_BIN" lsf do-spaces:assets.raggiesoft.com/common \
         --max-depth 1 \
         --config "$RCLONE_CONF" \
-        --contimeout=4s \
-        --timeout=4s \
+        --contimeout=5s \
+        --timeout=5s \
+        --retries=1 \
+        --low-level-retries=1 2>&1 >/dev/null)"; then
+        CAN_SYNC_CDN=true
+        echo "      ✓ DigitalOcean Spaces CDN reachable (<5s)."
+        return 0
+    fi
+    # Pass 2: Fallback forcing IPv4 + HTTP/1.1 when broken WiFi IPv6 routes or middleboxes stall HTTP/2
+    if preflight_err="$(run_with_timeout 6 "$RCLONE_BIN" lsf do-spaces:assets.raggiesoft.com/common \
+        --max-depth 1 \
+        --config "$RCLONE_CONF" \
+        --contimeout=5s \
+        --timeout=5s \
         --retries=1 \
         --low-level-retries=1 \
         --bind 0.0.0.0 \
         --disable-http2 \
-        --user-agent "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" >/dev/null 2>&1; then
+        --user-agent "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" 2>&1 >/dev/null)"; then
         CAN_SYNC_CDN=true
-        echo "      ✓ DigitalOcean Spaces CDN reachable (<5s)."
-    else
-        CAN_SYNC_CDN=false
-        CDN_SYNC_HAD_ERROR=true
-        echo "⚠️  JENNA PRE-FLIGHT: DigitalOcean Spaces blocked or timed out (>5s) on this WiFi."
-        echo "      -> Skipping rclone CDN sync (will sync automatically next time Spaces is reachable)."
+        RCLONE_PERF_FLAGS+=(--bind 0.0.0.0 --disable-http2)
+        echo "      ✓ DigitalOcean Spaces CDN reachable via IPv4 HTTP/1.1 fallback (<5s)."
+        return 0
     fi
+    CAN_SYNC_CDN=false
+    CDN_SYNC_HAD_ERROR=true
+    local short_reason
+    short_reason="$(printf '%s\n' "$preflight_err" | tail -n 1 | cut -c1-180)"
+    echo "⚠️  JENNA PRE-FLIGHT: DigitalOcean Spaces blocked or timed out on this network${short_reason:+ ($short_reason)}."
+    echo "      -> Skipping rclone CDN sync (will sync automatically next time Spaces is reachable)."
 }
 
 # ============================================================================
