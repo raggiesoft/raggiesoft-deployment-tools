@@ -261,6 +261,18 @@ if [ ! -f "$RCLONE_CONF" ]; then
     exit 1
 fi
 
+# On macOS (`darwin`), Go's `crypto/x509` delegates certificate verification to Apple
+# `Security.framework` and ignores `SSL_CERT_FILE` / `CURL_CA_BUNDLE` (`golang/go#24652`)
+# unless `--ca-cert` is passed explicitly on the CLI. When running inside an environment
+# that exports `SSL_CERT_FILE` or `CURL_CA_BUNDLE` (such as Antigravity's local TLS proxy),
+# forward `--ca-cert` to `rclone` so it honors the exact same CA bundle as `curl`, `git`, and `node`:
+RCLONE_TLS_FLAGS=()
+if [ -n "${SSL_CERT_FILE:-}" ] && [ -f "${SSL_CERT_FILE}" ]; then
+    RCLONE_TLS_FLAGS=(--ca-cert "${SSL_CERT_FILE}")
+elif [ -n "${CURL_CA_BUNDLE:-}" ] && [ -f "${CURL_CA_BUNDLE}" ]; then
+    RCLONE_TLS_FLAGS=(--ca-cert "${CURL_CA_BUNDLE}")
+fi
+
 # 3. JENNA'S BRAIN (Functions & ERRORLEVEL Exit Code Contract)
 # ============================================================================
 # HOW POSIX EXIT CODES (`0`–`255`) WORK:
@@ -792,6 +804,7 @@ function run_cdn_preflight() {
     if preflight_err="$(run_with_timeout 6 "$RCLONE_BIN" lsf do-spaces:assets.raggiesoft.com/common \
         --max-depth 1 \
         --config "$RCLONE_CONF" \
+        "${RCLONE_TLS_FLAGS[@]}" \
         --contimeout=5s \
         --timeout=5s \
         --retries=1 \
@@ -804,6 +817,7 @@ function run_cdn_preflight() {
     if preflight_err="$(run_with_timeout 6 "$RCLONE_BIN" lsf do-spaces:assets.raggiesoft.com/common \
         --max-depth 1 \
         --config "$RCLONE_CONF" \
+        "${RCLONE_TLS_FLAGS[@]}" \
         --contimeout=5s \
         --timeout=5s \
         --retries=1 \
@@ -819,7 +833,7 @@ function run_cdn_preflight() {
     CAN_SYNC_CDN=false
     CDN_SYNC_HAD_ERROR=true
     local short_reason
-    short_reason="$(printf '%s\n' "$preflight_err" | tail -n 1 | cut -c1-180)"
+    short_reason="$(printf '%s\n' "$preflight_err" | tr '\n' ' ' | cut -c1-600)"
     echo "⚠️  JENNA PRE-FLIGHT: DigitalOcean Spaces blocked or timed out on this network${short_reason:+ ($short_reason)}."
     echo "      -> Skipping rclone CDN sync (will sync automatically next time Spaces is reachable)."
 }
@@ -3492,7 +3506,7 @@ done
 init_target_scope
 
 # `-P` = live progress readout, `--transfers=8` = 8 parallel S3 file streams at once
-RCLONE_PERF_FLAGS=(-P --transfers=8 --contimeout=5s --timeout=15s --retries=1 --low-level-retries=1)
+RCLONE_PERF_FLAGS=(-P --transfers=8 --contimeout=5s --timeout=15s --retries=1 --low-level-retries=1 "${RCLONE_TLS_FLAGS[@]}")
 CONNECTION_MSG="🚀 AUTOMATIC PRE-FLIGHT MODE: 5-second GitHub & CDN connection tests active."
 
 # Route execution to the selected mode function
