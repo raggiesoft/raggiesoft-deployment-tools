@@ -17,7 +17,7 @@ WHEN IT RUNS:
 
 INPUTS & OUTPUTS:
     - Reads:
-        * Seal PNGs: `raggiesoft-assets/raggiesoft-books/images/logos/story-crossroads-seal-{2,3}way.png`
+        * Seal PNGs: `raggiesoft-assets/raggiesoft-books/images/logos/story-crossroads-seal-{2,3,4}way.png`
         * Branching Manifest: `raggiesoft-narratives/books/<slug>/crossroads.json` (or `ovab.json`)
         * Base Cover Artwork: `raggiesoft-books/images/covers/{2x3,og}/<slug>.jpg` (or `--input`)
     - Writes:
@@ -25,14 +25,16 @@ INPUTS & OUTPUTS:
           Gaussian-blurred alpha drop shadows.
 
 Design Decisions & Layout Geometry:
-    - 2-Directional vs. 3-Directional Variant Selection:
+    - 2-, 3-, and 4-Directional Variant Selection:
       * `--directions 2` stamps `story-crossroads-seal-2way.png` (for binary
         Option A / Option B Crossroads novels).
-      * `--directions 3` stamps `story-crossroads-seal-3way.png` (for multi-path
-        Crossroads novels offering 3+ choices).
+      * `--directions 3` stamps `story-crossroads-seal-3way.png` (for 3-way
+        Crossroads novels).
+      * `--directions 4` stamps `story-crossroads-seal-4way.png` (for 4-way
+        Crossroads novels such as *Beyond Words*).
       * When `--book <slug>` is used without `--directions`, the script inspects
-        `crossroads.json` (`ovab.json` fallback) and automatically selects `3`
-        if any Crossroads has 3+ options, else `2`.
+        `crossroads.json` (`ovab.json` fallback) and automatically selects `4`,
+        `3`, or `2` based on the highest option count at any Crossroads.
     - Aspect-Aware Safe-Zone Placement (`--position auto`):
       * Portrait (`2:3`, `h > w`): Places the medallion (`16.5%` of cover width)
         in the lower-right safe zone (`4.2%` from right edge, `8.8%` from bottom
@@ -94,11 +96,15 @@ def detect_book_directions(book_slug: str) -> int:
                 data = json.load(fh)
             crossroads_list = data.get("crossroads", [])
             if isinstance(crossroads_list, list):
+                max_opts = 2
                 for cx in crossroads_list:
                     options = cx.get("options", []) if isinstance(cx, dict) else []
-                    # As soon as we see any Crossroads offering 3+ routes, return the 3-way signpost crest
-                    if isinstance(options, list) and len(options) >= 3:
-                        return 3
+                    if isinstance(options, list):
+                        if len(options) >= 4:
+                            return 4
+                        if len(options) == 3 and max_opts < 3:
+                            max_opts = 3
+                return max_opts
         except Exception:
             # Fall back cleanly if JSON parsing fails
             pass
@@ -108,11 +114,11 @@ def detect_book_directions(book_slug: str) -> int:
 
 def load_cropped_seal(directions: int) -> Image.Image:
     """
-    Loads the high-DPI 1024x1024 RGBA PNG Concept 3 seal for the requested
-    direction count (2 or 3) and tight-crops transparent outer padding so
-    percentage diameter calculations apply strictly to the visible medallion.
+    Loads the high-DPI 1024x1024 RGBA PNG seal for the requested direction
+    count (2, 3, or 4) and tight-crops transparent outer padding so percentage
+    diameter calculations apply strictly to the visible medallion.
     """
-    variant = 3 if directions >= 3 else 2
+    variant = 4 if directions >= 4 else (3 if directions == 3 else 2)
     seal_path = os.path.join(LOGOS_DIR, f"story-crossroads-seal-{variant}way.png")
     if not os.path.isfile(seal_path):
         raise FileNotFoundError(f"Missing Story Crossroads seal asset: {seal_path}")
@@ -241,9 +247,9 @@ def main() -> int:
     parser.add_argument(
         "--directions",
         type=int,
-        choices=[2, 3],
+        choices=[2, 3, 4],
         default=None,
-        help="Signpost variant: 2 (Option A/B) or 3 (3+ options). Auto-detected from ovab.json when --book is used.",
+        help="Signpost variant: 2, 3, or 4 options. Auto-detected from crossroads.json when --book is used.",
     )
     parser.add_argument(
         "--position",

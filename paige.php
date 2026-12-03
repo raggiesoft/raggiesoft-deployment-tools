@@ -2748,12 +2748,16 @@ foreach ($narrativeDirs as $narrativeDir) {
         $newRouteData['common']['story_arcs'] = $storyArcs;
         if (!empty($compiledCrossroadsList)) {
             $newRouteData['common']['crossroads'] = $compiledCrossroadsList;
-            // Select 3-directional vs 2-directional Story Crossroads brand assets automatically
+            // Select 4-directional, 3-directional, or 2-directional Story Crossroads brand assets automatically
             $maxCxDirections = 2;
             foreach ($compiledCrossroadsList as $cxCheck) {
-                if (count($cxCheck['options'] ?? []) >= 3) {
-                    $maxCxDirections = 3;
+                $optCount = count($cxCheck['options'] ?? []);
+                if ($optCount >= 4) {
+                    $maxCxDirections = 4;
                     break;
+                }
+                if ($optCount === 3 && $maxCxDirections < 3) {
+                    $maxCxDirections = 3;
                 }
             }
             $newRouteData['common']['navbarBrandLogo'] = "/raggiesoft-books/images/logos/story-crossroads-seal-{$maxCxDirections}way.svg";
