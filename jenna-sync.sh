@@ -212,6 +212,7 @@ CEDARRUN_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/cedarrun"
 CROSSROADS_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/crossroads"
 WAYSTATION_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/waystation"
 JESSICA_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/jessica"
+UPDATES_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/updates"
 LAUNCHER_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/launcher"
 A11Y_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/a11y"
 PORTFOLIO_ROOT="$SERVER_ROOT/michaelpragsdale.com/www"
@@ -379,15 +380,15 @@ function normalize_target_token() {
     case "$tok" in
         all|everything|"*") echo "all" ;;
         creative|narratives-and-books|media|consumer)
-            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica assets" ;;
+            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates assets" ;;
         books-only|books-and-narratives|book-push)
-            echo "narratives books lore crossroads cedarrun jessica hub cms assets" ;;
+            echo "narratives books lore crossroads cedarrun jessica updates hub cms assets" ;;
         music-only|music-push)
-            echo "music engineroom stardust backstage hub assets" ;;
+            echo "music engineroom stardust backstage updates hub assets" ;;
         desktop|desktop-apps)
-            echo "installer-studio accessibility-studio storetrainer" ;;
+            echo "installer-studio accessibility-studio storetrainer updates" ;;
         studio|b2b)
-            echo "installer-studio accessibility-studio storetrainer a11y-web studio-web dev-web launcher assets" ;;
+            echo "installer-studio accessibility-studio storetrainer a11y-web studio-web dev-web launcher updates assets" ;;
         www|raggiesoft.com|hub) echo "hub" ;;
         stardust-engine-cms|cms) echo "cms" ;;
         novels|raggiesoft-narratives|narratives) echo "narratives" ;;
@@ -404,6 +405,7 @@ function normalize_target_token() {
         crossroads|crossroads.raggiesoft.com) echo "crossroads" ;;
         waystation|waystation.raggiesoft.com) echo "waystation" ;;
         jessica|jessica.raggiesoft.com) echo "jessica" ;;
+        updates|updates.raggiesoft.com|raggiesoft-updates) echo "updates" ;;
         launcher|launcher.raggiesoft.com) echo "launcher" ;;
         a11y|a11y-web|accessibility-studio-web) echo "a11y-web" ;;
         studio-web|raggiesoftstudio.com|raggiesoft-studio) echo "studio-web" ;;
@@ -469,7 +471,7 @@ function target_enabled() {
 
 function any_web_or_server_target_enabled() {
     local s
-    for s in hub cms narratives nebulae books lore music engineroom stardust corporate storetrainer-web backstage cedarrun crossroads waystation jessica launcher a11y-web studio-web dev-web portfolio nginx-config; do
+    for s in hub cms narratives nebulae books lore music engineroom stardust corporate storetrainer-web backstage cedarrun crossroads waystation jessica updates launcher a11y-web studio-web dev-web portfolio nginx-config; do
         if target_enabled "$s"; then
             return 0
         fi
@@ -598,7 +600,7 @@ function has_unsynced_workspace_changes() {
         "$HUB_ROOT" "$CMS_ROOT" "$NARRATIVES_ROOT" "$NEBULAE_ROOT" "$BOOKS_ROOT"
         "$LORE_ROOT" "$MUSIC_ROOT" "$ENGINEROOM_ROOT" "$STARDUST_ROOT" "$CORPORATE_ROOT"
         "$STORETRAINER_ROOT" "$BACKSTAGE_ROOT" "$CEDARRUN_ROOT" "$CROSSROADS_ROOT"
-        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
+        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
         "$PORTFOLIO_ROOT" "$RAGGIESOFT_STUDIO_WEB_ROOT" "$RAGGIESOFT_DEV_WEB_ROOT"
         "$DEPLOYMENT_TOOLS_ROOT" "$NGINX_CONFIG_ROOT" "$DESKTOP_STORETRAINER_ROOT"
         "$DESKTOP_INSTALLER_STUDIO_ROOT" "$GITHUB_PROFILE_ROOT" "$ASSETS_ROOT"
@@ -1694,6 +1696,7 @@ function generate_sitemap() {
                 'https://cedarrun.raggiesoft.com/sitemap.xml',
                 'https://waystation.raggiesoft.com/sitemap.xml',
                 'https://jessica.raggiesoft.com/sitemap.xml',
+                'https://updates.raggiesoft.com/sitemap.xml',
                 'https://music.raggiesoft.com/sitemap.xml',
                 'https://lore.raggiesoft.com/sitemap.xml',
                 'https://engineroom.raggiesoft.com/sitemap.xml',
@@ -1778,6 +1781,7 @@ function submit_indexnow_pings() {
         "$CROSSROADS_ROOT/dist"
         "$WAYSTATION_ROOT/dist"
         "$JESSICA_ROOT/dist"
+        "$UPDATES_ROOT/dist"
         "$LAUNCHER_ROOT/dist"
         "$RAGGIESOFT_STUDIO_WEB_ROOT/dist"
         "$RAGGIESOFT_DEV_WEB_ROOT/dist"
@@ -1958,6 +1962,13 @@ function do_pull() {
         git clone https://github.com/raggiesoft/raggiesoft-jessica.git "$JESSICA_ROOT" 2>/dev/null || true
     elif [ -d "$JESSICA_ROOT/.git" ] && (cd "$JESSICA_ROOT" && git remote get-url origin &>/dev/null); then
         cd "$JESSICA_ROOT" && git pull origin main
+    fi
+    if [ ! -d "$UPDATES_ROOT" ]; then
+        echo "      > Repository missing. Cloning raggiesoft-updates from GitHub..."
+        mkdir -p "$(dirname "$UPDATES_ROOT")"
+        git clone https://github.com/raggiesoft/raggiesoft-updates.git "$UPDATES_ROOT" 2>/dev/null || true
+    elif [ -d "$UPDATES_ROOT/.git" ] && (cd "$UPDATES_ROOT" && git remote get-url origin &>/dev/null); then
+        cd "$UPDATES_ROOT" && git pull origin main
     fi
     if [ ! -d "$LAUNCHER_ROOT" ]; then
         echo "      > Repository missing. Cloning raggiesoft-launcher from GitHub..."
@@ -2884,6 +2895,41 @@ function do_push() {
                 echo "      ✓ Pending Jessica Sanctuary Guide code sent to GitHub."
             else
                 echo "      (Jessica Sanctuary Guide is clean and up to date.)"
+            fi
+        fi
+    fi
+
+    # 4.9985 RAGGIESOFT STUDIO UPDATES PUSH (`updates.raggiesoft.com` — Zero-Dependency Node ESM SSG)
+    # Also triggers automatically whenever `UPDATES_ROOT` has pending dispatch entries (unless explicitly `--exclude updates`)!
+    local UPDATES_HAS_PENDING=false
+    if [ -d "$UPDATES_ROOT/.git" ] && [[ "$RESOLVED_EXCLUDE_SET" != *" updates "* ]]; then
+        if [ -n "$(git -C "$UPDATES_ROOT" status --porcelain 2>/dev/null)" ] || ! git -C "$UPDATES_ROOT" rev-parse --verify HEAD &>/dev/null; then
+            UPDATES_HAS_PENDING=true
+        fi
+    fi
+    if ( target_enabled "updates" || [ "$UPDATES_HAS_PENDING" = true ] ) && [ -d "$UPDATES_ROOT" ] && [ -f "$UPDATES_ROOT/package.json" ]; then
+        echo "   -> Packaging RaggieSoft Studio Updates — Apartment 3B Dispatch Desk (updates.raggiesoft.com)..."
+        cd "$UPDATES_ROOT"
+        run_non_interactive_npm run build
+        if [ $? -ne 0 ]; then
+            echo "🛑 JENNA: ABORTING! Studio Updates SSG build failed in updates.raggiesoft.com."
+            exit 1
+        fi
+        if [ -d "$UPDATES_ROOT/.git" ]; then
+            git add -A
+            if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
+                git commit -m "$COMMIT_MSG"
+                if git remote get-url origin &>/dev/null; then
+                    git push -u $FORCE_FLAG origin main
+                    echo "      ✓ RaggieSoft Studio Updates committed and sent to GitHub."
+                else
+                    echo "      ✓ RaggieSoft Studio Updates committed locally (awaiting GitHub 'origin' remote)."
+                fi
+            elif git remote get-url origin &>/dev/null && ( ! git rev-parse --verify origin/main &>/dev/null || [ "$(git log origin/main..HEAD 2>/dev/null)" ] ); then
+                git push -u $FORCE_FLAG origin main
+                echo "      ✓ Pending RaggieSoft Studio Updates code sent to GitHub."
+            else
+                echo "      (RaggieSoft Studio Updates is clean and up to date.)"
             fi
         fi
     fi

@@ -186,6 +186,18 @@ const properties = [
     requireStatic404: true
   },
   {
+    domain: 'jessica.raggiesoft.com',
+    origin: 'https://jessica.raggiesoft.com',
+    webDir: path.join(serversRoot, 'raggiesoft.com/subdomains/jessica/dist'),
+    requireStatic404: true
+  },
+  {
+    domain: 'updates.raggiesoft.com',
+    origin: 'https://updates.raggiesoft.com',
+    webDir: path.join(serversRoot, 'raggiesoft.com/subdomains/updates/dist'),
+    requireStatic404: true
+  },
+  {
     domain: 'lore.raggiesoft.com',
     origin: 'https://lore.raggiesoft.com',
     webDir: fs.existsSync(path.join(serversRoot, 'raggiesoft.com/subdomains/lore/out/sitemap.xml'))
