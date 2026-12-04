@@ -3315,15 +3315,18 @@ function do_push() {
         # Non-interactive C++20 & RaggieScript (`use storescript;` / `use installer;`) pre-push check
         if [ -f "$DESKTOP_STORETRAINER_ROOT/cpp-v2.0/src/StoreTrainerMain.cpp" ]; then
             local RSSC_BIN=""
-            for cand in \
-                "$DESKTOP_APPS_ROOT/raggiescript/bin/arm64/raggiescript.exe" \
-                "$DESKTOP_APPS_ROOT/raggiescript/bin/x64/raggiescript.exe" \
-                "$DESKTOP_APPS_ROOT/raggiescript/bin/raggiescript"; do
-                if [ -x "$cand" ] || [ -f "$cand" ]; then
-                    RSSC_BIN="$cand"
-                    break
-                fi
-            done
+            if [ "$IS_WINDOWS_GIT_BASH" = true ]; then
+                for cand in \
+                    "$DESKTOP_APPS_ROOT/raggiescript/bin/arm64/raggiescript.exe" \
+                    "$DESKTOP_APPS_ROOT/raggiescript/bin/x64/raggiescript.exe"; do
+                    if [ -x "$cand" ] || [ -f "$cand" ]; then
+                        RSSC_BIN="$cand"
+                        break
+                    fi
+                done
+            elif [ -x "$DESKTOP_APPS_ROOT/raggiescript/bin/raggiescript" ]; then
+                RSSC_BIN="$DESKTOP_APPS_ROOT/raggiescript/bin/raggiescript"
+            fi
             if [ -n "$RSSC_BIN" ]; then
                 for rssc_file in \
                     "$DESKTOP_STORETRAINER_ROOT/cpp-v2.0/installer-prep/storetrainer-setup.rssc" \
