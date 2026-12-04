@@ -2746,6 +2746,11 @@ foreach ($narrativeDirs as $narrativeDir) {
         $newRouteData['common']['illustration_count'] = $seriesIllustrationCount;
         $newRouteData['common']['word_stats'] = $seriesWordStats;
         $newRouteData['common']['story_arcs'] = $storyArcs;
+        $newRouteData['common']['library'] = $seriesMeta['library'] ?? (!empty($compiledCrossroadsList) ? 'story-crossroads' : 'ocean-view-archives');
+        if (!empty($seriesMeta['earthly_books']) && is_array($seriesMeta['earthly_books'])) {
+            $newRouteData['common']['earthly_books'] = $seriesMeta['earthly_books'];
+            $newRouteData['common']['navbarBrandLogo'] = "/raggiesoft-books/images/logos/great-beyond-library-seal.svg";
+        }
         if (!empty($compiledCrossroadsList)) {
             $newRouteData['common']['crossroads'] = $compiledCrossroadsList;
             // Select 4-directional, 3-directional, or 2-directional Story Crossroads brand assets automatically
@@ -2802,7 +2807,9 @@ foreach ($narrativeDirs as $narrativeDir) {
         $generatedToc = [
             'series_title' => $seriesTitle,
             'series_slug' => $seriesSlug,
-            'series_theme' => $seriesMeta['series_theme'] ?? '',
+            'series_theme' => $seriesMeta['series_theme'] ?? ($seriesMeta['theme'] ?? ''),
+            'library' => $seriesMeta['library'] ?? (!empty($compiledCrossroadsList) ? 'story-crossroads' : 'ocean-view-archives'),
+            'earthly_books' => (isset($seriesMeta['earthly_books']) && is_array($seriesMeta['earthly_books'])) ? $seriesMeta['earthly_books'] : [],
             'series_short_description' => $seriesMeta['series_short_description'] ?? ($seriesMeta['series_description'] ?? ''),
             'series_description' => $seriesMeta['series_description'] ?? '',
             'series_description_long' => $longDesc,
@@ -2855,6 +2862,9 @@ foreach ($narrativeDirs as $narrativeDir) {
         'image' => $seriesMeta['series_image'] ?? '',
         'first_route' => $firstRouteUrl,
         'folder' => $narrativeName,
+        'library' => $seriesMeta['library'] ?? (!empty($compiledCrossroadsList) ? 'story-crossroads' : 'ocean-view-archives'),
+        'is_crossroads' => !empty($compiledCrossroadsList),
+        'earthly_books' => (isset($seriesMeta['earthly_books']) && is_array($seriesMeta['earthly_books'])) ? $seriesMeta['earthly_books'] : [],
         'hide' => isset($seriesMeta['hide']) ? $seriesMeta['hide'] : false,
         'content_revision' => $seriesContentRevision ?? '',
         'ebook_sizes' => $ebookSizes,
@@ -2879,6 +2889,7 @@ $universalLoreWords   = computeCuratedLoreFolderWords($narrativesRootDir . '/uni
 $amayaLoreWords       = computeCuratedLoreFolderWords($narrativesRootDir . '/lore/amaya');
 $rescueGameLoreWords  = computeCuratedLoreFolderWords($narrativesRootDir . '/lore/rescue-game');
 $courtneyLoreWords    = computeCuratedLoreFolderWords($narrativesRootDir . '/lore/courtney');
+$greatBeyondLoreWords = computeCuratedLoreFolderWords($narrativesRootDir . '/lore/great-beyond');
 $characterListWords   = computeCuratedLoreFolderWords($narrativesRootDir . '/character-list');
 $rulesLoreWords       = computeCuratedLoreFolderWords($narrativesRootDir . '/rules');
 $backstageSharedWords = computeCuratedLoreFolderWords($narrativesRootDir . '/backstage/corporations')
@@ -2897,6 +2908,7 @@ $sharedUniverseLoreWords = $universalLoreWords
                          + $amayaLoreWords
                          + $rescueGameLoreWords
                          + $courtneyLoreWords
+                         + $greatBeyondLoreWords
                          + $characterListWords
                          + $rulesLoreWords
                          + $backstageSharedWords
@@ -3563,6 +3575,7 @@ if (is_dir($booksSubdomainDir)) {
     $editorialRouteDefs = [
         '/'              => ['files' => [$booksSubdomainDir . '/sophia/home.php'],              'withCatalog' => true],
         '/library'       => ['files' => [$booksSubdomainDir . '/sophia/catalog.php'],           'withCatalog' => true],
+        '/great-beyond'  => ['files' => [$booksSubdomainDir . '/sophia/catalog.php'],           'withCatalog' => true],
         '/arcs'          => ['files' => [$booksSubdomainDir . '/sophia/story-arcs.php'],        'withCatalog' => true],
         '/illustrations' => ['files' => [$booksSubdomainDir . '/sophia/all-illustrations.php'], 'withCatalog' => true],
         '/stats'         => ['files' => [$booksSubdomainDir . '/sophia/stats.php'],             'withCatalog' => true],

@@ -198,6 +198,12 @@ const properties = [
     requireStatic404: true
   },
   {
+    domain: 'greatbeyond.raggiesoft.com',
+    origin: 'https://greatbeyond.raggiesoft.com',
+    webDir: path.join(serversRoot, 'raggiesoft.com/subdomains/greatbeyond/dist'),
+    requireStatic404: true
+  },
+  {
     domain: 'lore.raggiesoft.com',
     origin: 'https://lore.raggiesoft.com',
     webDir: fs.existsSync(path.join(serversRoot, 'raggiesoft.com/subdomains/lore/out/sitemap.xml'))

@@ -213,6 +213,7 @@ CROSSROADS_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/crossroads"
 WAYSTATION_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/waystation"
 JESSICA_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/jessica"
 UPDATES_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/updates"
+GREATBEYOND_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/greatbeyond"
 LAUNCHER_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/launcher"
 A11Y_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/a11y"
 PORTFOLIO_ROOT="$SERVER_ROOT/michaelpragsdale.com/www"
@@ -380,9 +381,9 @@ function normalize_target_token() {
     case "$tok" in
         all|everything|"*") echo "all" ;;
         creative|narratives-and-books|media|consumer)
-            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates assets" ;;
+            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates greatbeyond assets" ;;
         books-only|books-and-narratives|book-push)
-            echo "narratives books lore crossroads cedarrun jessica updates hub cms assets" ;;
+            echo "narratives books lore crossroads cedarrun jessica updates greatbeyond hub cms assets" ;;
         music-only|music-push)
             echo "music engineroom stardust backstage updates hub assets" ;;
         desktop|desktop-apps)
@@ -406,6 +407,7 @@ function normalize_target_token() {
         waystation|waystation.raggiesoft.com) echo "waystation" ;;
         jessica|jessica.raggiesoft.com) echo "jessica" ;;
         updates|updates.raggiesoft.com|raggiesoft-updates) echo "updates" ;;
+        greatbeyond|great-beyond|greatbeyond.raggiesoft.com|raggiesoft-greatbeyond) echo "greatbeyond" ;;
         launcher|launcher.raggiesoft.com) echo "launcher" ;;
         a11y|a11y-web|accessibility-studio-web) echo "a11y-web" ;;
         studio-web|raggiesoftstudio.com|raggiesoft-studio) echo "studio-web" ;;
@@ -600,7 +602,7 @@ function has_unsynced_workspace_changes() {
         "$HUB_ROOT" "$CMS_ROOT" "$NARRATIVES_ROOT" "$NEBULAE_ROOT" "$BOOKS_ROOT"
         "$LORE_ROOT" "$MUSIC_ROOT" "$ENGINEROOM_ROOT" "$STARDUST_ROOT" "$CORPORATE_ROOT"
         "$STORETRAINER_ROOT" "$BACKSTAGE_ROOT" "$CEDARRUN_ROOT" "$CROSSROADS_ROOT"
-        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
+        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$GREATBEYOND_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
         "$PORTFOLIO_ROOT" "$RAGGIESOFT_STUDIO_WEB_ROOT" "$RAGGIESOFT_DEV_WEB_ROOT"
         "$DEPLOYMENT_TOOLS_ROOT" "$NGINX_CONFIG_ROOT" "$DESKTOP_STORETRAINER_ROOT"
         "$DESKTOP_INSTALLER_STUDIO_ROOT" "$GITHUB_PROFILE_ROOT" "$ASSETS_ROOT"
@@ -1776,6 +1778,7 @@ function generate_sitemap() {
                 'https://waystation.raggiesoft.com/sitemap.xml',
                 'https://jessica.raggiesoft.com/sitemap.xml',
                 'https://updates.raggiesoft.com/sitemap.xml',
+                'https://greatbeyond.raggiesoft.com/sitemap.xml',
                 'https://music.raggiesoft.com/sitemap.xml',
                 'https://lore.raggiesoft.com/sitemap.xml',
                 'https://engineroom.raggiesoft.com/sitemap.xml',
@@ -1861,6 +1864,7 @@ function submit_indexnow_pings() {
         "$WAYSTATION_ROOT/dist"
         "$JESSICA_ROOT/dist"
         "$UPDATES_ROOT/dist"
+        "$GREATBEYOND_ROOT/dist"
         "$LAUNCHER_ROOT/dist"
         "$RAGGIESOFT_STUDIO_WEB_ROOT/dist"
         "$RAGGIESOFT_DEV_WEB_ROOT/dist"
@@ -2048,6 +2052,13 @@ function do_pull() {
         git clone https://github.com/raggiesoft/raggiesoft-updates.git "$UPDATES_ROOT" 2>/dev/null || true
     elif [ -d "$UPDATES_ROOT/.git" ] && (cd "$UPDATES_ROOT" && git remote get-url origin &>/dev/null); then
         cd "$UPDATES_ROOT" && git pull origin main
+    fi
+    if [ ! -d "$GREATBEYOND_ROOT" ]; then
+        echo "      > Repository missing. Cloning raggiesoft-greatbeyond from GitHub..."
+        mkdir -p "$(dirname "$GREATBEYOND_ROOT")"
+        git clone https://github.com/raggiesoft/raggiesoft-greatbeyond.git "$GREATBEYOND_ROOT" 2>/dev/null || true
+    elif [ -d "$GREATBEYOND_ROOT/.git" ] && (cd "$GREATBEYOND_ROOT" && git remote get-url origin &>/dev/null); then
+        cd "$GREATBEYOND_ROOT" && git pull origin main
     fi
     if [ ! -d "$LAUNCHER_ROOT" ]; then
         echo "      > Repository missing. Cloning raggiesoft-launcher from GitHub..."
@@ -3009,6 +3020,34 @@ function do_push() {
                 echo "      ✓ Pending RaggieSoft Studio Updates code sent to GitHub."
             else
                 echo "      (RaggieSoft Studio Updates is clean and up to date.)"
+            fi
+        fi
+    fi
+
+    # 4.9986 THE GREAT BEYOND PUSH (`greatbeyond.raggiesoft.com` — Zero-Dependency Node ESM SSG)
+    if target_enabled "greatbeyond" && [ -d "$GREATBEYOND_ROOT" ] && [ -f "$GREATBEYOND_ROOT/package.json" ]; then
+        echo "   -> Packaging The Great Beyond — Grand Concourse Zero (greatbeyond.raggiesoft.com)..."
+        cd "$GREATBEYOND_ROOT"
+        run_non_interactive_npm run build
+        if [ $? -ne 0 ]; then
+            echo "🛑 JENNA: ABORTING! The Great Beyond SSG build failed in greatbeyond.raggiesoft.com."
+            exit 1
+        fi
+        if [ -d "$GREATBEYOND_ROOT/.git" ]; then
+            git add -A
+            if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
+                git commit -m "$COMMIT_MSG"
+                if git remote get-url origin &>/dev/null; then
+                    git push -u $FORCE_FLAG origin main
+                    echo "      ✓ The Great Beyond committed and sent to GitHub."
+                else
+                    echo "      ✓ The Great Beyond committed locally (awaiting GitHub 'origin' remote)."
+                fi
+            elif git remote get-url origin &>/dev/null && ( ! git rev-parse --verify origin/main &>/dev/null || [ "$(git log origin/main..HEAD 2>/dev/null)" ] ); then
+                git push -u $FORCE_FLAG origin main
+                echo "      ✓ Pending The Great Beyond code sent to GitHub."
+            else
+                echo "      (The Great Beyond is clean and up to date.)"
             fi
         fi
     fi
