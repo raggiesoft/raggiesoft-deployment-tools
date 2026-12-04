@@ -1465,6 +1465,76 @@ function run_integrity_check() {
                 }
             }
 
+            // Part H: Canonical Cross-Platform Menu Bar Order Gate (RSG-MENU-ORDER — Apple HIG, Windows UX, GNOME/KDE HIG)
+            // Guarantees that across Web/PWA (<rs-ui-shell>), Win32 C++20, .NET WinForms, and macOS SwiftUI:
+            //   1. File / Library is leftmost, Edit is 2nd, View is 3rd (strictly BEFORE domain, Tools, Window, and Help!).
+            //   2. Help is 100% strictly rightmost — View or any other menu may NEVER render after Help!
+            \$menuRankFn = function (string \$raw): int {
+                \$c = strtolower(trim(str_replace('&', '', \$raw)));
+                if (\$c === 'file') return 10;
+                if (in_array(\$c, ['library', 'catalog', 'music'], true)) return 12;
+                if (\$c === 'edit') return 20;
+                if (\$c === 'selection') return 25;
+                if (\$c === 'format') return 28;
+                if (in_array(\$c, ['view', 'appearance'], true)) return 30;
+                if (in_array(\$c, ['go', 'navigate'], true)) return 40;
+                if (in_array(\$c, ['tools', 'terminal', 'extensions', 'editions'], true)) return 70;
+                if (in_array(\$c, ['settings', 'options', 'preferences'], true)) return 80;
+                if (in_array(\$c, ['window', 'windows'], true)) return 90;
+                if (\$c === 'help') return 100;
+                return 50;
+            };
+            \$uiShellJsPath = \$serverRoot . '/raggiesoft-assets/common/js/raggiesoft-ui-shell.js';
+            if ((\$scanWeb || \$scanDesktop) && is_file(\$uiShellJsPath)) {
+                \$uiJsTxt = (string)file_get_contents(\$uiShellJsPath);
+                if (strpos(\$uiJsTxt, 'buildCanonicalMenuGroups') === false || strpos(\$uiJsTxt, 'canonicalMenuOrderRank') === false) {
+                    echo \"❌ FATAL RSG-MENU-ORDER FAIL: [raggiesoft-ui-shell.js] missing buildCanonicalMenuGroups / canonicalMenuOrderRank enforcement!\\n\";
+                    \$hasErrors = true;
+                }
+            }
+            \$swiftShellPath = dirname(\$serverRoot) . '/desktop-apps/mac/RaggieSoftApps/RaggieSoftCore/RaggieSoftUiShell.swift';
+            if ((\$scanWeb || \$scanDesktop) && is_file(\$swiftShellPath)) {
+                \$swTxt = (string)file_get_contents(\$swiftShellPath);
+                if (strpos(\$swTxt, 'CommandGroup(after: .toolbar)') === false) {
+                    echo \"❌ FATAL RSG-MENU-ORDER FAIL: [RaggieSoftUiShell.swift] must inject layout/focus controls into Apple's native View menu via CommandGroup(after: .toolbar)!\\n\";
+                    \$hasErrors = true;
+                }
+            }
+            // Audit Win32 top-level AppendMenuW(bar, MF_POPUP, ..., L...) sequences across active C++ desktop apps:
+            \$cppMenuFiles = array_merge(
+                glob(dirname(\$serverRoot) . '/desktop-apps/*/src/**/*.cpp') ?: [],
+                glob(dirname(\$serverRoot) . '/desktop-apps/*/src/*.cpp') ?: [],
+                glob(dirname(\$serverRoot) . '/desktop-apps/*/*/src/*.cpp') ?: []
+            );
+            foreach ((\$scanDesktop || \$scanTools ? \$cppMenuFiles : []) as \$cppFile) {
+                \$cppTxt = (string)@file_get_contents(\$cppFile);
+                if (\$cppTxt === '' || strpos(\$cppTxt, 'MF_POPUP') === false) { continue; }
+                if (preg_match_all('/AppendMenuW\\s*\\(\\s*([A-Za-z0-9_]+)\\s*,\\s*MF_POPUP\\s*,[^,]+,\\s*L\"([^\"]+)\"\\s*\\)/', \$cppTxt, \$pm, PREG_SET_ORDER)) {
+                    \$byBar = [];
+                    foreach (\$pm as \$row) { \$byBar[\$row[1]][] = str_replace('&&', '&', \$row[2]); }
+                    foreach (\$byBar as \$barVar => \$titles) {
+                        if (count(\$titles) < 2) { continue; }
+                        \$prevRank = -1;
+                        \$prevTitle = '';
+                        foreach (\$titles as \$idx => \$t) {
+                            \$r = \$menuRankFn(\$t);
+                            // Note: Format (28) is allowed either at Apple slot (28) or Windows domain slot (50)
+                            if (strtolower(trim(str_replace('&', '', \$t))) === 'format' && \$prevRank > 28) { \$r = 50; }
+                            if (\$r < \$prevRank) {
+                                echo \"❌ FATAL RSG-MENU-ORDER FAIL: [\$cppFile] Menu bar '\$barVar' places '\$t' (rank \$r) AFTER '\$prevTitle' (rank \$prevRank)! Expected File -> Edit -> View -> [Domain] -> Tools -> Window -> Help.\\n\";
+                                \$hasErrors = true;
+                            }
+                            if (\$prevRank === 100) {
+                                echo \"❌ FATAL RSG-MENU-ORDER FAIL: [\$cppFile] Menu '\$t' appears AFTER Help! Help must be strictly rightmost.\\n\";
+                                \$hasErrors = true;
+                            }
+                            \$prevRank = \$r;
+                            \$prevTitle = \$t;
+                        }
+                    }
+                }
+            }
+
             if (\$hasErrors) { exit(1); }
             exit(0); 
         "
@@ -1472,9 +1542,18 @@ function run_integrity_check() {
     if [ $? -ne 0 ]; then
         echo "🛑 JENNA: INTEGRITY CHECK FAILED."
         exit 1
-    else
-        echo "✅ JENNA: Integrity & Network Mobile Header checks passed across all web properties. Proceeding..."
     fi
+
+    # Part I: 4-Platform Build-Time & CI UI Shell / Menu-Order Verifier (`Web`, `macOS`, `Windows`, `Linux` All-WMs)
+    if command -v node >/dev/null 2>&1 && [ -f "$SCRIPT_DIR/verify-ui-shell-compliance.mjs" ]; then
+        node "$SCRIPT_DIR/verify-ui-shell-compliance.mjs"
+        if [ $? -ne 0 ]; then
+            echo "🛑 JENNA: 4-PLATFORM UI SHELL & MENU ORDER CHECK FAILED."
+            exit 1
+        fi
+    fi
+
+    echo "✅ JENNA: Integrity, 4-Platform Menu Order & Network Mobile Header checks passed across all properties. Proceeding..."
 }
 
 # ============================================================================

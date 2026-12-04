@@ -8,7 +8,20 @@
  *   The cross-platform ("macOS + Linux + Windows 11 Pro") CLI helper for
  *   stamping a new chronological release dispatch onto
  *   `https://updates.raggiesoft.com` (Hallie Sutton & Jonah Holbrook's
- *   Apartment 3B Dispatch Desk).
+ *   Cloudbrook Hollow Dispatch Desk in Vaeloria).
+ *
+ * MANDATORY HALLIE & JONAH DISPATCH VOICE RULE:
+ *   Every Dispatch body MUST be written in the warm, affectionate first-person
+ *   voice of maternal cousins Hallie Sutton (born Oct 14, 2002 @ 6:18 AM) and
+ *   Jonah Holbrook (born Oct 14, 2002 @ 2:52 PM)—the Creators & Keepers of
+ *   Vaeloria writing side by side from their small one-bedroom flat in the
+ *   village of Cloudbrook Hollow, Vaeloria!
+ *     - Open with a brief, warm lived-in cousin moment at their Cloudbrook Hollow
+ *       oak desk (steaming mugs of stovetop hot chocolate, twin-moon dusk or
+ *       sunlit orchard breeze, Jonah checking the chronometer, or Hallie pulling
+ *       8-hour-and-34-minute older-cousin rank).
+ *     - NEVER mention coffee, espresso, or lattes (they ONLY drink hot chocolate!).
+ *     - NEVER dump sterile corporate patch notes or banned developer jargon!
  *
  * WHY IT SUPPORTS BOTH CLI FLAGS AND `ai-staging/jenna-update-note.json`:
  *   1. Just like `jenna-sync.sh` reads `ai-staging/jenna-commit-msg.txt` so AI
@@ -20,7 +33,7 @@
  *          "summary": "Added seasonal tracks in The Listening Room...",
  *          "areas": ["Music & Engine Room", "Books & Crossroads"],
  *          "links": [{ "label": "Open The Listening Room", "url": "https://music.raggiesoft.com" }],
- *          "body": "Paragraphs and - bullet items in warm everyday prose..."
+ *          "body": "Jonah just poured two fresh mugs of stovetop hot chocolate at our oak desk here in Cloudbrook Hollow, and Hallie..."
  *        }
  *      and then run the 100% static command:
  *        `node raggiesoft-deployment-tools/log-update.mjs`
@@ -177,7 +190,7 @@ function parseArgs(argv) {
        --summary "One-sentence summary" \\
        --areas "Websites,Books & Crossroads" \\
        --link "Open Page|https://raggiesoft.com" \\
-       --body "Warm consumer-friendly release notes..."`);
+       --body "Warm first-person Hallie & Jonah dispatch from Cloudbrook Hollow in Vaeloria (hot chocolate only, never dry patch notes)..."`);
       process.exit(0);
     }
   }
@@ -267,7 +280,7 @@ ${payload.body.trim()}
     fs.rmSync(consumedInboxFile, { force: true });
   }
 
-  console.log(`📬 [Apartment 3B Dispatch Desk] Logged: ${path.relative(workspaceRoot, targetFile)}`);
+  console.log(`📬 [Cloudbrook Hollow Dispatch Desk] Logged: ${path.relative(workspaceRoot, targetFile)}`);
 }
 
 main();
