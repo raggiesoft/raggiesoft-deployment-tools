@@ -1242,10 +1242,11 @@ function run_integrity_check() {
 
             foreach ((\$scanWeb ? \$webTargets : []) as \$propDir) {
                 \$relName = ltrim(str_replace('\\\\', '/', substr(\$propDir, strlen(\$serverRoot))), '/');
-                // B2B Brand Isolation Exemption: raggiesoftstudio.com/www intentionally omits the consumer
-                // RaggieSoft Network Bar (raggiesoft-network.css/.js & .rs-network-bar) for Fortune 500
-                // procurement due diligence, while still enforcing single-hamburger mobile navigation!
-                \$isB2bIsolated = (\$relName === 'raggiesoftstudio.com/www');
+                // B2B & Recruiter Brand Isolation Exemption: raggiesoftstudio.com/www and
+                // michaelpragsdale.com/www intentionally omit the consumer RaggieSoft Network Bar
+                // (raggiesoft-network.css/.js, .rs-network-bar, & seasonal snow) for Fortune 500
+                // procurement and W-2 recruiter clarity, while enforcing single-hamburger mobile nav!
+                \$isB2bIsolated = (\$relName === 'raggiesoftstudio.com/www' || \$relName === 'michaelpragsdale.com/www');
                 \$hasNetCss = \$isB2bIsolated;
                 \$hasNetJs = \$isB2bIsolated;
                 \$hasNetBar = \$isB2bIsolated;
