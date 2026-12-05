@@ -1242,9 +1242,13 @@ function run_integrity_check() {
 
             foreach ((\$scanWeb ? \$webTargets : []) as \$propDir) {
                 \$relName = ltrim(str_replace('\\\\', '/', substr(\$propDir, strlen(\$serverRoot))), '/');
-                \$hasNetCss = false;
-                \$hasNetJs = false;
-                \$hasNetBar = false;
+                // B2B Brand Isolation Exemption: raggiesoftstudio.com/www intentionally omits the consumer
+                // RaggieSoft Network Bar (raggiesoft-network.css/.js & .rs-network-bar) for Fortune 500
+                // procurement due diligence, while still enforcing single-hamburger mobile navigation!
+                \$isB2bIsolated = (\$relName === 'raggiesoftstudio.com/www');
+                \$hasNetCss = \$isB2bIsolated;
+                \$hasNetJs = \$isB2bIsolated;
+                \$hasNetBar = \$isB2bIsolated;
                 \$hasMobNav = false;
 
                 \$dirIter = new RecursiveDirectoryIterator(\$propDir, FilesystemIterator::SKIP_DOTS);
@@ -2115,7 +2119,7 @@ function do_pull() {
         cd "$DESKTOP_STORETRAINER_ROOT" && git pull origin main
     fi
 
-    echo "   5.10 Checking Public RaggieSoft Installer Studio Repository (desktop-apps/installer-studio)..."
+    echo "   5.10 Checking Private RaggieSoft Installer Studio Repository (desktop-apps/installer-studio)..."
     if [ ! -d "$DESKTOP_INSTALLER_STUDIO_ROOT" ]; then
         echo "      > Repository missing. Cloning installer-studio from GitHub..."
         mkdir -p "$DESKTOP_APPS_ROOT"
@@ -3129,27 +3133,21 @@ function do_push() {
         fi
     fi
 
-    # 4.9996 RAGGIESOFT STUDIO PORTAL PUSH (`raggiesoftstudio.com` + `/accessibility-studio` + `installwithoutlimits.com` & `a11y.raggiesoft.com` 301s)
+    # 4.9996 RAGGIESOFT STUDIO PORTAL PUSH (`raggiesoftstudio.com` — Astro + Tailwind CSS v4 Static SSG)
     if target_enabled "studio-web" && [ -d "$RAGGIESOFT_STUDIO_WEB_ROOT" ] && [ -f "$RAGGIESOFT_STUDIO_WEB_ROOT/package.json" ]; then
-        echo "   -> Packaging RaggieSoft Studio Portal (raggiesoftstudio.com + /accessibility-studio)..."
+        echo "   -> Packaging RaggieSoft Studio Portal (raggiesoftstudio.com — Astro Static SSG)..."
         cd "$RAGGIESOFT_STUDIO_WEB_ROOT"
         if [ ! -d "$RAGGIESOFT_STUDIO_WEB_ROOT/node_modules" ]; then
-            echo "      > Installing Alpine.js + TypeScript + Vite dependencies non-interactively..."
+            echo "      > Installing Astro + Tailwind CSS v4 dependencies non-interactively..."
             run_non_interactive_npm install
             if [ $? -ne 0 ]; then
                 echo "🛑 JENNA: ABORTING! npm install failed in raggiesoftstudio.com."
                 exit 1
             fi
         fi
-        if [ "$A11Y_SUBAPP_DIRTY" = true ]; then
-            ensure_windows_native_npm_companions
-            ensure_posix_native_npm_companions
-            yes 2>/dev/null | npm --yes run build
-        else
-            run_non_interactive_npm run build
-        fi
+        run_non_interactive_npm run build
         if [ $? -ne 0 ]; then
-            echo "🛑 JENNA: ABORTING! Alpine.js SSG build failed in raggiesoftstudio.com."
+            echo "🛑 JENNA: ABORTING! Astro Static SSG build failed in raggiesoftstudio.com."
             exit 1
         fi
         if [ -d "$RAGGIESOFT_STUDIO_WEB_ROOT/.git" ]; then
@@ -3433,10 +3431,10 @@ function do_push() {
         fi
     fi
 
-    # 4.15 PUBLIC RAGGIESOFT INSTALLER STUDIO REPOSITORY PUSH (`/desktop-apps/installer-studio` -> github.com/raggiesoft/installer-studio)
+    # 4.15 PRIVATE RAGGIESOFT INSTALLER STUDIO REPOSITORY PUSH (`/desktop-apps/installer-studio` -> github.com/raggiesoft/installer-studio)
     # Note: Legacy vendor interoperability tools remain strictly offline/private and are NEVER pushed by Jenna.
     if target_enabled "installer-studio" && [ -d "$DESKTOP_INSTALLER_STUDIO_ROOT/.git" ]; then
-        echo "   -> Packaging Public RaggieSoft Installer Studio Repository (/desktop-apps/installer-studio)..."
+        echo "   -> Packaging Private RaggieSoft Installer Studio Repository (/desktop-apps/installer-studio)..."
         cd "$DESKTOP_INSTALLER_STUDIO_ROOT"
         git add -A
 
