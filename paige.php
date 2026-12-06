@@ -3573,9 +3573,10 @@ if (is_dir($booksSubdomainDir)) {
     // Top-level editorial & library routes -> `editorial.xml`
     // (`withCatalog => true` bumps `<lastmod>` whenever ANY book in the library updates):
     $editorialRouteDefs = [
-        '/'              => ['files' => [$booksSubdomainDir . '/sophia/home.php'],              'withCatalog' => true],
-        '/library'       => ['files' => [$booksSubdomainDir . '/sophia/catalog.php'],           'withCatalog' => true],
-        '/great-beyond'  => ['files' => [$booksSubdomainDir . '/sophia/catalog.php'],           'withCatalog' => true],
+        '/'                 => ['files' => [$booksSubdomainDir . '/sophia/home.php'],              'withCatalog' => true],
+        '/library'          => ['files' => [$booksSubdomainDir . '/sophia/catalog.php'],           'withCatalog' => true],
+        '/story-crossroads' => ['files' => [$booksSubdomainDir . '/sophia/catalog.php'],           'withCatalog' => true],
+        '/great-beyond'     => ['files' => [$booksSubdomainDir . '/sophia/catalog.php'],           'withCatalog' => true],
         '/arcs'          => ['files' => [$booksSubdomainDir . '/sophia/story-arcs.php'],        'withCatalog' => true],
         '/illustrations' => ['files' => [$booksSubdomainDir . '/sophia/all-illustrations.php'], 'withCatalog' => true],
         '/stats'         => ['files' => [$booksSubdomainDir . '/sophia/stats.php'],             'withCatalog' => true],
