@@ -1917,7 +1917,18 @@ foreach ($narrativeDirs as $narrativeDir) {
                     $routeData[$rUrl]['nextUrl'] = $segPartRoutes[$idx + 1];
                     unset($routeData[$rUrl]['noNext']);
                 } else {
-                    if ($nextCrossroadsId !== null || empty($seriesMeta['next_series_url'])) {
+                    if ($nextCrossroadsId !== null) {
+                        $routeData[$rUrl]['noNext'] = true;
+                    } elseif (!empty($seriesMeta['next_series_url'])) {
+                        // Terminal end-of-mortal-timeline chapter on any Story Crossroads route:
+                        // wire `nextUrl` and `nextText` directly to the companion Great Beyond
+                        // (or sequel) volume so every final route hands off cleanly!
+                        $routeData[$rUrl]['nextUrl'] = $seriesMeta['next_series_url'];
+                        if (!empty($seriesMeta['next_series_text'])) {
+                            $routeData[$rUrl]['nextText'] = $seriesMeta['next_series_text'];
+                        }
+                        unset($routeData[$rUrl]['noNext']);
+                    } else {
                         $routeData[$rUrl]['noNext'] = true;
                     }
                 }
@@ -2751,6 +2762,12 @@ foreach ($narrativeDirs as $narrativeDir) {
             $newRouteData['common']['earthly_books'] = $seriesMeta['earthly_books'];
             $newRouteData['common']['navbarBrandLogo'] = "/raggiesoft-books/images/logos/great-beyond-library-seal.svg";
         }
+        if (!empty($seriesMeta['great_beyond_books']) && is_array($seriesMeta['great_beyond_books'])) {
+            // Spoiler-safe companion manifest rendered ONLY on terminal end-of-mortal-timeline chapters
+            // (never on `landing.php` or `catalog.php`) so completed mortal stories link forward into
+            // their dedicated `"library": "great-beyond"` volume!
+            $newRouteData['common']['great_beyond_books'] = $seriesMeta['great_beyond_books'];
+        }
         if (!empty($compiledCrossroadsList)) {
             $newRouteData['common']['crossroads'] = $compiledCrossroadsList;
             // Select 4-directional, 3-directional, or 2-directional Story Crossroads brand assets automatically
@@ -2765,7 +2782,11 @@ foreach ($narrativeDirs as $narrativeDir) {
                     $maxCxDirections = 3;
                 }
             }
-            $newRouteData['common']['navbarBrandLogo'] = "/raggiesoft-books/images/logos/story-crossroads-seal-{$maxCxDirections}way.svg";
+            // Keep `great-beyond-library-seal.svg` as the primary brand seal whenever a Great Beyond volume
+            // (such as `orchard-light`) also includes an internal Story Crossroads split!
+            if (($seriesMeta['library'] ?? '') !== 'great-beyond') {
+                $newRouteData['common']['navbarBrandLogo'] = "/raggiesoft-books/images/logos/story-crossroads-seal-{$maxCxDirections}way.svg";
+            }
             $newRouteData['common']['story_crossroads_logo'] = "/raggiesoft-books/images/logos/story-crossroads-logo-{$maxCxDirections}way-512.png";
             $newRouteData['common']['story_crossroads_seal'] = "/raggiesoft-books/images/logos/story-crossroads-seal-{$maxCxDirections}way.svg";
         }
@@ -2810,11 +2831,13 @@ foreach ($narrativeDirs as $narrativeDir) {
             'series_theme' => $seriesMeta['series_theme'] ?? ($seriesMeta['theme'] ?? ''),
             'library' => $seriesMeta['library'] ?? (!empty($compiledCrossroadsList) ? 'story-crossroads' : 'ocean-view-archives'),
             'earthly_books' => (isset($seriesMeta['earthly_books']) && is_array($seriesMeta['earthly_books'])) ? $seriesMeta['earthly_books'] : [],
+            'great_beyond_books' => (isset($seriesMeta['great_beyond_books']) && is_array($seriesMeta['great_beyond_books'])) ? $seriesMeta['great_beyond_books'] : [],
             'series_short_description' => $seriesMeta['series_short_description'] ?? ($seriesMeta['series_description'] ?? ''),
             'series_description' => $seriesMeta['series_description'] ?? '',
             'series_description_long' => $longDesc,
             'series_image' => $seriesMeta['series_image'] ?? '',
             'next_series_url' => $seriesMeta['next_series_url'] ?? '',
+            'next_series_text' => $seriesMeta['next_series_text'] ?? '',
             'ebook_sizes' => $ebookSizes,
             'illustration_count' => $seriesIllustrationCount,
             'word_stats' => $seriesWordStats,
@@ -2865,6 +2888,7 @@ foreach ($narrativeDirs as $narrativeDir) {
         'library' => $seriesMeta['library'] ?? (!empty($compiledCrossroadsList) ? 'story-crossroads' : 'ocean-view-archives'),
         'is_crossroads' => !empty($compiledCrossroadsList),
         'earthly_books' => (isset($seriesMeta['earthly_books']) && is_array($seriesMeta['earthly_books'])) ? $seriesMeta['earthly_books'] : [],
+        'great_beyond_books' => (isset($seriesMeta['great_beyond_books']) && is_array($seriesMeta['great_beyond_books'])) ? $seriesMeta['great_beyond_books'] : [],
         'hide' => isset($seriesMeta['hide']) ? $seriesMeta['hide'] : false,
         'content_revision' => $seriesContentRevision ?? '',
         'ebook_sizes' => $ebookSizes,
