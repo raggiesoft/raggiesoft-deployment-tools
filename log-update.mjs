@@ -32,6 +32,13 @@
  *          "title": "Winter Playlist & Reader Chapter Polish",
  *          "summary": "Added seasonal tracks in The Listening Room...",
  *          "areas": ["Music & Engine Room", "Books & Crossroads"],
+ *          "images": [
+ *            {
+ *              "url": "https://assets.raggiesoft.com/raggiesoft-books/images/library-hero/samantha.jpg",
+ *              "alt": "Accessible description of the artwork or screenshot...",
+ *              "caption": "Optional caption shown beneath the dispatch plate."
+ *            }
+ *          ],
  *          "links": [{ "label": "Open The Listening Room", "url": "https://music.raggiesoft.com" }],
  *          "body": "Jonah just poured two fresh mugs of stovetop hot chocolate at our oak desk here in Cloudbrook Hollow, and Hallie..."
  *        }
@@ -121,8 +128,32 @@ function yamlQuote(str) {
 }
 
 /**
+ * Normalizes a raw image entry from CLI flags or JSON (`string` or `{ url, src, alt, caption, href }`).
+ */
+function normalizeImageInput(raw, fallbackAlt = '') {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    return { url: trimmed, alt: fallbackAlt, caption: '', href: '' };
+  }
+  if (typeof raw === 'object') {
+    const url = String(raw.url || raw.src || '').trim();
+    if (!url) return null;
+    return {
+      url,
+      alt: String(raw.alt || raw.imageAlt || raw.image_alt || fallbackAlt || '').trim(),
+      caption: String(raw.caption || raw.imageCaption || raw.image_caption || '').trim(),
+      href: String(raw.href || raw.link || '').trim()
+    };
+  }
+  return null;
+}
+
+/**
  * Parses CLI flags (`--title`, `--summary`, `--areas`, `--body`, `--slug`,
- * `--byline`, `--timestamp`, `--link "Label|https://..."`, `--inbox <path>`).
+ * `--byline`, `--timestamp`, `--link "Label|https://..."`,
+ * `--image "https://...|Accessible alt|Optional caption"`, `--inbox <path>`).
  */
 function parseArgs(argv) {
   const parsed = {
@@ -134,6 +165,7 @@ function parseArgs(argv) {
     timestamp: '',
     areas: [],
     links: [],
+    images: [],
     body: ''
   };
 
@@ -175,13 +207,24 @@ function parseArgs(argv) {
         });
       }
       i++;
+    } else if (arg === '--image' && next) {
+      const parts = next.split('|').map((s) => s.trim());
+      if (parts[0]) {
+        parsed.images.push({
+          url: parts[0],
+          alt: parts[1] || '',
+          caption: parts[2] || '',
+          href: parts[3] || ''
+        });
+      }
+      i++;
     } else if (arg === '--body' && next) {
       parsed.body = next;
       i++;
     } else if (arg === '--help' || arg === '-h') {
       console.log(`Usage:
   1. Via one-shot JSON inbox (recommended for AI sessions on macOS & Windows):
-     Write ai-staging/jenna-update-note.json and run:
+     Write ai-staging/jenna-update-note.json (include "images": [{ "url", "alt", "caption" }] whenever artwork or screenshots exist!) and run:
        node raggiesoft-deployment-tools/log-update.mjs
 
   2. Via CLI flags:
@@ -189,6 +232,7 @@ function parseArgs(argv) {
        --title "Headline" \\
        --summary "One-sentence summary" \\
        --areas "Websites,Books & Crossroads" \\
+       --image "https://assets.raggiesoft.com/...|Accessible alt text|Optional caption" \\
        --link "Open Page|https://raggiesoft.com" \\
        --body "Warm first-person Hallie & Jonah dispatch from Cloudbrook Hollow in Vaeloria (hot chocolate only, never dry patch notes)..."`);
       process.exit(0);
@@ -206,6 +250,19 @@ function main() {
   const candidateInbox = cli.inbox ? path.resolve(cli.inbox) : defaultInboxPath;
   if (!payload.title && fs.existsSync(candidateInbox)) {
     const jsonRaw = JSON.parse(fs.readFileSync(candidateInbox, 'utf8'));
+    const rawImages = Array.isArray(jsonRaw.images) ? [...jsonRaw.images] : [];
+    if (jsonRaw.image) {
+      rawImages.unshift(
+        typeof jsonRaw.image === 'string'
+          ? {
+              url: jsonRaw.image,
+              alt: jsonRaw.imageAlt || jsonRaw.image_alt || '',
+              caption: jsonRaw.imageCaption || jsonRaw.image_caption || '',
+              href: jsonRaw.imageHref || jsonRaw.image_href || ''
+            }
+          : jsonRaw.image
+      );
+    }
     payload = {
       title: jsonRaw.title || '',
       summary: jsonRaw.summary || '',
@@ -214,6 +271,7 @@ function main() {
       timestamp: jsonRaw.timestamp || '',
       areas: Array.isArray(jsonRaw.areas) ? jsonRaw.areas : ['Websites'],
       links: Array.isArray(jsonRaw.links) ? jsonRaw.links : [],
+      images: rawImages,
       body: Array.isArray(jsonRaw.body) ? jsonRaw.body.join('\n\n') : String(jsonRaw.body || '')
     };
     consumedInboxFile = candidateInbox;
@@ -250,6 +308,23 @@ function main() {
           .join('\n')}\n`
       : '';
 
+  const normalizedImages = (Array.isArray(payload.images) ? payload.images : [])
+    .map((img) => normalizeImageInput(img, payload.title))
+    .filter(Boolean);
+
+  const imagesYaml =
+    normalizedImages.length > 0
+      ? `images:\n${normalizedImages
+          .map((img) => {
+            const lines = [`  - url: ${yamlQuote(img.url)}`];
+            if (img.alt) lines.push(`    alt: ${yamlQuote(img.alt)}`);
+            if (img.caption) lines.push(`    caption: ${yamlQuote(img.caption)}`);
+            if (img.href) lines.push(`    href: ${yamlQuote(img.href)}`);
+            return lines.join('\n');
+          })
+          .join('\n')}\n`
+      : '';
+
   const mdContent = `---
 timestamp: ${yamlQuote(stamp.isoTimestamp)}
 slug: ${yamlQuote(finalSlug)}
@@ -258,7 +333,7 @@ summary: ${yamlQuote(summary)}
 areas:
 ${areasYaml}
 byline: ${yamlQuote(payload.byline || 'Hallie Sutton & Jonah Holbrook')}
-${linksYaml}---
+${imagesYaml}${linksYaml}---
 ${payload.body.trim()}
 `;
 
