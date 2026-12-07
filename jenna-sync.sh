@@ -222,7 +222,7 @@ NGINX_CONFIG_ROOT="$SERVER_ROOT/nginx-config"
 DESKTOP_APPS_ROOT="$PARENT_ROOT/desktop-apps"
 DESKTOP_STORETRAINER_ROOT="$DESKTOP_APPS_ROOT/storetrainer"
 DESKTOP_A11Y_STUDIO_ROOT="$DESKTOP_APPS_ROOT/accessibility-studio"
-DESKTOP_INSTALLER_STUDIO_ROOT="$DESKTOP_APPS_ROOT/installer-studio"
+DESKTOP_DELIVERY_STUDIO_ROOT="$DESKTOP_APPS_ROOT/delivery-studio"
 RAGGIESOFT_STUDIO_WEB_ROOT="$SERVER_ROOT/raggiesoftstudio.com/www"
 RAGGIESOFT_DEV_WEB_ROOT="$SERVER_ROOT/raggiesoft.dev/www"
 GITHUB_PROFILE_ROOT="$SERVER_ROOT/raggiesoft-github-profile"
@@ -372,8 +372,8 @@ ACTIVE_LOCK_HEARTBEAT=0
 #                    corporate,backstage,cedarrun,crossroads,waystation,jessica,assets
 #   - `books-only` : narratives,books,lore,crossroads,cedarrun,jessica,hub,cms,assets
 #   - `music-only` : music,engineroom,stardust,backstage,hub,assets
-#   - `desktop`    : installer-studio,accessibility-studio,storetrainer
-#   - `studio`     : installer-studio,accessibility-studio,storetrainer,a11y-web,
+#   - `desktop`    : delivery-studio,accessibility-studio,storetrainer
+#   - `studio`     : delivery-studio,accessibility-studio,storetrainer,a11y-web,
 #                    studio-web,dev-web,launcher,assets
 function normalize_target_token() {
     local tok
@@ -387,9 +387,9 @@ function normalize_target_token() {
         music-only|music-push)
             echo "music engineroom stardust backstage updates hub assets" ;;
         desktop|desktop-apps)
-            echo "installer-studio accessibility-studio storetrainer updates" ;;
+            echo "delivery-studio accessibility-studio storetrainer updates" ;;
         studio|b2b)
-            echo "installer-studio accessibility-studio storetrainer a11y-web studio-web dev-web launcher updates assets" ;;
+            echo "delivery-studio accessibility-studio storetrainer a11y-web studio-web dev-web launcher updates assets" ;;
         www|raggiesoft.com|hub) echo "hub" ;;
         stardust-engine-cms|cms) echo "cms" ;;
         novels|raggiesoft-narratives|narratives) echo "narratives" ;;
@@ -417,7 +417,7 @@ function normalize_target_token() {
         nginx|nginx-config) echo "nginx-config" ;;
         storetrainer|desktop-storetrainer) echo "storetrainer" ;;
         accessibility-studio|desktop-a11y|a11y-desktop) echo "accessibility-studio" ;;
-        installer-studio|desktop-installer-studio) echo "installer-studio" ;;
+        delivery-studio|desktop-delivery-studio|installer-studio|desktop-installer-studio|showcase-studio|launcher-studio) echo "delivery-studio" ;;
         github-profile|profile|raggiesoft-github-profile) echo "github-profile" ;;
         assets|cdn|raggiesoft-assets|spaces) echo "assets" ;;
         *) echo "$tok" ;;
@@ -452,7 +452,7 @@ function init_target_scope() {
 
     # If a scoped run does NOT touch shared `assets` (`rclone sync`) and is not `all`,
     # give it an isolated per-scope lock directory so e.g. `--only deployment-tools` or
-    # `--only installer-studio` never blocks or collides with a concurrent book push!
+    # `--only delivery-studio` never blocks or collides with a concurrent book push!
     if [ "$JENNA_SCOPE_KEY" != "all" ] && ! target_enabled "assets"; then
         JENNA_LOCK_DIR="$PARENT_ROOT/ai-staging/.jenna-sync-${JENNA_SCOPE_KEY}.lock"
         JENNA_LOCK_OWNER_FILE="$JENNA_LOCK_DIR/owner.env"
@@ -1157,8 +1157,8 @@ function show_help() {
     echo "  creative   : Narratives, Books, Music, Consumer Subdomains & CDN Assets (skips desktop-apps/ & Studio B2B)"
     echo "  books-only : Narratives, Books, Lore, Crossroads, CedarRun, Jessica, Hub, CMS & CDN Assets"
     echo "  music-only : Music, EngineRoom, Stardust, Backstage, Hub & CDN Assets"
-    echo "  studio     : Desktop Apps (installer-studio, accessibility-studio, storetrainer), raggiesoftstudio.com, raggiesoft.dev, launcher & CDN Assets"
-    echo "  desktop    : Only desktop-apps/{installer-studio,accessibility-studio,storetrainer} GitHub repos"
+    echo "  studio     : Desktop Apps (delivery-studio, accessibility-studio, storetrainer), raggiesoftstudio.com, raggiesoft.dev, launcher & CDN Assets"
+    echo "  desktop    : Only desktop-apps/{delivery-studio,accessibility-studio,storetrainer} GitHub repos"
     echo "  <slugs>    : Comma-separated repo slugs (e.g., --only narratives,books,assets or --only deployment-tools)"
     echo "Note: Jenna automatically tests GitHub & CDN connectivity (5s pre-flight probe) and coordinates concurrent multi-thread runs."
 }
@@ -1185,7 +1185,7 @@ function run_integrity_check() {
     local scan_web="0" scan_narr="0" scan_desktop="0" scan_tools="0"
     if any_web_or_server_target_enabled; then scan_web="1"; fi
     if target_enabled "narratives"; then scan_narr="1"; fi
-    if target_enabled "installer-studio" || target_enabled "accessibility-studio" || target_enabled "storetrainer"; then scan_desktop="1"; fi
+    if target_enabled "delivery-studio" || target_enabled "accessibility-studio" || target_enabled "storetrainer"; then scan_desktop="1"; fi
     if target_enabled "deployment-tools"; then scan_tools="1"; fi
     (
         export JENNA_SCAN_WEB="$scan_web"
@@ -2120,13 +2120,13 @@ function do_pull() {
         cd "$DESKTOP_STORETRAINER_ROOT" && git pull origin main
     fi
 
-    echo "   5.10 Checking Private RaggieSoft Installer Studio Repository (desktop-apps/installer-studio)..."
-    if [ ! -d "$DESKTOP_INSTALLER_STUDIO_ROOT" ]; then
-        echo "      > Repository missing. Cloning installer-studio from GitHub..."
+    echo "   5.10 Checking Private RaggieSoft Delivery Studio Repository (desktop-apps/delivery-studio)..."
+    if [ ! -d "$DESKTOP_DELIVERY_STUDIO_ROOT" ]; then
+        echo "      > Repository missing. Cloning delivery-studio from GitHub..."
         mkdir -p "$DESKTOP_APPS_ROOT"
-        git clone https://github.com/raggiesoft/installer-studio.git "$DESKTOP_INSTALLER_STUDIO_ROOT" 2>/dev/null || true
-    elif [ -d "$DESKTOP_INSTALLER_STUDIO_ROOT/.git" ] && (cd "$DESKTOP_INSTALLER_STUDIO_ROOT" && git remote get-url origin &>/dev/null); then
-        cd "$DESKTOP_INSTALLER_STUDIO_ROOT" && git pull origin main
+        git clone https://github.com/raggiesoft/delivery-studio.git "$DESKTOP_DELIVERY_STUDIO_ROOT" 2>/dev/null || git clone https://github.com/raggiesoft/installer-studio.git "$DESKTOP_DELIVERY_STUDIO_ROOT" 2>/dev/null || true
+    elif [ -d "$DESKTOP_DELIVERY_STUDIO_ROOT/.git" ] && (cd "$DESKTOP_DELIVERY_STUDIO_ROOT" && git remote get-url origin &>/dev/null); then
+        cd "$DESKTOP_DELIVERY_STUDIO_ROOT" && git pull origin main
     fi
 
     echo "   5.11 Checking GitHub Profile Spotlight Repository (raggiesoft/raggiesoft)..."
@@ -3432,27 +3432,27 @@ function do_push() {
         fi
     fi
 
-    # 4.15 PRIVATE RAGGIESOFT INSTALLER STUDIO REPOSITORY PUSH (`/desktop-apps/installer-studio` -> github.com/raggiesoft/installer-studio)
+    # 4.15 PRIVATE RAGGIESOFT DELIVERY STUDIO REPOSITORY PUSH (`/desktop-apps/delivery-studio`)
     # Note: Legacy vendor interoperability tools remain strictly offline/private and are NEVER pushed by Jenna.
-    if target_enabled "installer-studio" && [ -d "$DESKTOP_INSTALLER_STUDIO_ROOT/.git" ]; then
-        echo "   -> Packaging Private RaggieSoft Installer Studio Repository (/desktop-apps/installer-studio)..."
-        cd "$DESKTOP_INSTALLER_STUDIO_ROOT"
+    if target_enabled "delivery-studio" && [ -d "$DESKTOP_DELIVERY_STUDIO_ROOT/.git" ]; then
+        echo "   -> Packaging Private RaggieSoft Delivery Studio Repository (/desktop-apps/delivery-studio)..."
+        cd "$DESKTOP_DELIVERY_STUDIO_ROOT"
         git add -A
 
         if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
             git commit -m "$COMMIT_MSG"
             if git remote get-url origin &>/dev/null; then
                 git push -u $FORCE_FLAG origin main
-                echo "      ✓ installer-studio repo committed and sent to GitHub."
+                echo "      ✓ delivery-studio repo committed and sent to GitHub."
             else
-                echo "      ✓ installer-studio repo committed locally."
+                echo "      ✓ delivery-studio repo committed locally."
             fi
         elif git remote get-url origin &>/dev/null && ( ! git rev-parse --verify origin/main &>/dev/null || [ "$(git log origin/main..HEAD 2>/dev/null)" ] ); then
-            echo "      ⚠️  Found pending installer-studio commits. Pushing now..."
+            echo "      ⚠️  Found pending delivery-studio commits. Pushing now..."
             git push -u $FORCE_FLAG origin main
-            echo "      ✓ Pending installer-studio commits sent to GitHub."
+            echo "      ✓ Pending delivery-studio commits sent to GitHub."
         else
-            echo "      (installer-studio repo is clean and up to date.)"
+            echo "      (delivery-studio repo is clean and up to date.)"
         fi
     fi
 
