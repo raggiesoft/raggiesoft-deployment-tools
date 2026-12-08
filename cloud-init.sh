@@ -131,7 +131,7 @@ write_files:
                              ~whatsapp\.com ~telegram\.org ~(^|\.)t\.me ~mastodon\. ~pinterest\.com
                              ~tumblr\.com ~substack\.com ~youtube\.com;
               set $should_block_hotlink $invalid_referer;
-              if ($uri ~* "(?:social-preview|-social\.|/og/|/og-|-og\.|no-hotlink)") {
+              if ($uri ~* "(?:social-preview|-social\.|/og/|/og-|-og\.|/logos?/|/favicons/|/pwa-icons/|band-logo|band-icon|-icon\.|no-hotlink)") {
                   set $should_block_hotlink "";
               }
               if ($should_block_hotlink) {
