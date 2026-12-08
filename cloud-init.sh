@@ -104,10 +104,12 @@ write_files:
           }
 
           # Static image 30-day browser caching (`expires 30d`) + Referer hotlink protection
-          # across all 12 verified Michael P. Ragsdale domains and major search engines
+          # across all 12 verified Michael P. Ragsdale domains, major search engines, social
+          # platforms, OpenGraph card validators (`opengraph.io`), and intentional OG preview cards
           location ~* \.(gif|png|jpe?g|svg|webp|ico)$ {
               valid_referers none blocked server_names 
                              *.raggiesoft.com
+                             *.raggiesoft.app raggiesoft.app
                              *.raggiesoftstudio.com raggiesoftstudio.com
                              *.installwithoutlimits.com installwithoutlimits.com
                              *.raggiesoft.dev raggiesoft.dev
@@ -120,9 +122,20 @@ write_files:
                              *.raggiesoftmedia.com raggiesoftmedia.com
                              *.stardustenginecms.com stardustenginecms.com
                              ~*\.google\. ~*\.bing\. ~*\.yahoo\. ~*\.duckduckgo\. ~*\.yandex\.
-                             ~*\.ask\. ~*\.lycos\. ~*\.altavista\.;
-              if ($invalid_referer) {
-                  return 302 https://assets.raggiesoft.com/common/images/no-hotlink.jpg;
+                             ~*\.ecosia\. ~*\.qwant\. ~*\.brave\. ~*\.ask\. ~*\.lycos\. ~*\.altavista\.
+                             ~*opengraph\.io ~*opengraph\.xyz ~*metatags\.io ~*opengraphcheck\.com
+                             ~*heymeta\.com ~*iframely\.com ~*embed\.ly ~*microlink\.io ~*linkpreview\.net
+                             ~*facebook\.com ~*fb\.com ~*messenger\.com ~*instagram\.com ~*threads\.(net|com)
+                             ~*bsky\.app ~*linkedin\.com ~*licdn\.com ~*(^|\.)x\.com ~*twitter\.com ~*(^|\.)t\.co
+                             ~*discord(app)?\.com ~*slack\.com ~*reddit\.com ~*teams\.(microsoft|live)\.com
+                             ~*whatsapp\.com ~*telegram\.org ~*(^|\.)t\.me ~*mastodon\. ~*pinterest\.com
+                             ~*tumblr\.com ~*substack\.com ~*youtube\.com;
+              set $should_block_hotlink $invalid_referer;
+              if ($uri ~* "(?:social-preview|-social\.|/og/|/og-|-og\.|no-hotlink)") {
+                  set $should_block_hotlink "";
+              }
+              if ($should_block_hotlink) {
+                  return 302 https://assets.raggiesoft.com/common/images/no-hotlinks.jpg;
               }
               expires 30d;
               add_header Cache-Control "public, no-transform";
