@@ -947,10 +947,10 @@ foreach ($narrativeDirs as $narrativeDir) {
             $eraTitle = "Era {$eraNum}";
             $metaPath = $bDir . '/ovab.json';
 
-            // Load human-readable Era title from `eXXX/ovab.json` if present
+            // Load human-readable Era title from `eXXX/ovab.json` if present (decoding any stray HTML entities like `&ndash;` to UTF-8)
             if (file_exists($metaPath)) {
                 $meta = json_decode(file_get_contents($metaPath), true);
-                if (isset($meta['title'])) $eraTitle = $meta['title'];
+                if (isset($meta['title'])) $eraTitle = html_entity_decode((string)$meta['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
             }
             $eraSlug = slugify(strip_tags($eraTitle));
 
@@ -1000,10 +1000,10 @@ foreach ($narrativeDirs as $narrativeDir) {
                 $chapTitle = "Chapter {$chapNum}";
                 $metaPath = $cDir . '/ovab.json';
 
-                // Resolve chapter title from local `cXXX/ovab.json`
+                // Resolve chapter title from local `cXXX/ovab.json` (decoding any stray HTML entities like `&ndash;` to UTF-8)
                 if (file_exists($metaPath)) {
                     $meta = json_decode(file_get_contents($metaPath), true);
-                    if (isset($meta['title'])) $chapTitle = $meta['title'];
+                    if (isset($meta['title'])) $chapTitle = html_entity_decode((string)$meta['title'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 }
                 $chapSlug = slugify(strip_tags($chapTitle));
 
