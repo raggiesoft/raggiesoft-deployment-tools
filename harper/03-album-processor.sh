@@ -170,8 +170,8 @@ while read -r tracks_file; do
     export MASTER_WAV_DIR="$ARTIST_VAULT_DIR/master-wav"
     export ALBUM_VAULT_DIR="$ARTIST_VAULT_DIR/$ALBUM_SLUG/vault"
 
-    # Scaffold public CDN output folders (`mkdir -p` creates nested folders idempotently)
-    mkdir -p web-mp3 streaming-services/album-art streaming-services/lyrics streaming-services/song-metadata
+    # Scaffold public CDN output folders (`web-mp3` 128k Data Saver + `hq-mp3` 320k High Quality; `mkdir -p` is idempotent)
+    mkdir -p web-mp3 hq-mp3 streaming-services/album-art streaming-services/lyrics streaming-services/song-metadata
 
     # Scaffold private local vault folders in `/raggiesoft-vaults`
     mkdir -p "$ALBUM_VAULT_DIR/mp3" "$ALBUM_VAULT_DIR/ogg" "$ALBUM_VAULT_DIR/flac" "$ALBUM_VAULT_DIR/wav" "$ALBUM_VAULT_DIR/archives"

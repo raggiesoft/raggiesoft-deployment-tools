@@ -11,7 +11,8 @@
 #     1. `01-init.sh`            — Parses CLI flags, detects CPU/GPU hardware,
 #                                  and initializes the US ISRC (`QTAHP`) ledger.
 #     2. `02-audio-engine.sh`    — Defines the `press_audio_formats` FFmpeg worker
-#                                  that encodes 128k MP3, V0 MP3, Q9 OGG, & FLAC.
+#                                  that encodes 128k (`web-mp3/`) & 320k (`hq-mp3/`)
+#                                  public MP3s plus Vault V0 MP3, Q9 OGG, & FLAC.
 #     3. `03-album-processor.sh` — Loops through albums chronologically, upscales/
 #                                  caps 3000px cover art, generates DistroKid
 #                                  sheets, and calls Modules `04` and `05`.

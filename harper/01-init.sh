@@ -34,8 +34,9 @@ export HARPER_ARCHIVE_ERRORS=0
 
 # --- PATH CONFIGURATION ---
 # Decoupled Storage Architecture:
-#   - `SEARCH_PATH` (`raggiesoft-assets/...`) holds public web MP3s (128k), JSON metadata,
-#     3000px cover art, and lyrics synced to DigitalOcean Spaces CDN (`assets.raggiesoft.com`).
+#   - `SEARCH_PATH` (`raggiesoft-assets/...`) holds public web MP3s (`web-mp3/` 128k Data Saver
+#     and `hq-mp3/` 320k High Quality), JSON metadata, 3000px cover art, and lyrics synced to
+#     DigitalOcean Spaces CDN (`assets.raggiesoft.com`).
 #   - `VAULTS_ROOT` (`raggiesoft-vaults/...`) holds private 24-bit/48kHz Master WAVs, lossless
 #     FLACs, V0 MP3s, Q9 OGGs, and `.7z` archives strictly on local drives!
 if [ -d "$ROOT_DIR/../raggiesoft-servers" ]; then

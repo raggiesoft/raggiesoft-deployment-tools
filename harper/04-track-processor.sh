@@ -428,6 +428,7 @@ if [ "$METADATA_ONLY" = false ] || [ "$MINTED_NEW_ISRC" = true ]; then
         VAULT_CHECK_DIR="${ALBUM_VAULT_DIR:-vault}"
         if [ "$OVERWRITE" = true ] || [ "$MINTED_NEW_ISRC" = true ] || \
            [ ! -f "web-mp3/$FILE_BASE.mp3" ] || \
+           [ ! -f "hq-mp3/$FILE_BASE.mp3" ] || \
            [ ! -f "$VAULT_CHECK_DIR/mp3/$FILE_BASE.mp3" ] || \
            [ ! -f "$VAULT_CHECK_DIR/ogg/$FILE_BASE.ogg" ] || \
            [ ! -f "$VAULT_CHECK_DIR/flac/$FILE_BASE.flac" ]; then

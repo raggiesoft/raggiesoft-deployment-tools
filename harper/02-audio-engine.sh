@@ -7,10 +7,12 @@
 #   `04-track-processor.sh` launches in parallel in the background (`&`) across
 #   CPU cores! Given one mastered WAV file (whose EBU R128 / streaming loudness
 #   profile and BWF header are already locked in), `press_audio_formats` uses
-#   **FFmpeg** to press 4 distinct audio quality tiers while embedding cover art,
+#   **FFmpeg** to press 5 distinct audio quality tiers while embedding cover art,
 #   ISRC codes, CC BY-SA 4.0 licensing, and AI transparency tags into every file:
-#     - Tier 1 (`web-mp3/*.mp3`)   : 128 kbps CBR MP3 -> Public CDN (`assets.raggiesoft.com`)
-#                                    for instant low-bandwidth streaming on `music.raggiesoft.com`.
+#     - Tier 1A (`web-mp3/*.mp3`)  : 128 kbps CBR MP3 -> Public CDN (`assets.raggiesoft.com`)
+#                                    for Data Saver & cellular streaming on `music.raggiesoft.com`.
+#     - Tier 1B (`hq-mp3/*.mp3`)   : 320 kbps CBR MP3 -> Public CDN (`assets.raggiesoft.com`)
+#                                    for full-fidelity High-Quality streaming across PWA, Mac, & Windows!
 #     - Tier 2 (`vault/mp3/*.mp3`) : LAME V0 (~245 kbps VBR) MP3 -> Private Local Vault.
 #     - Tier 3 (`vault/ogg/*.ogg`) : Vorbis Q9 (~320 kbps VBR) OGG -> Private Local Vault
 #                                    (gapless frame boundaries for rock operas!).
@@ -53,7 +55,7 @@ press_audio_formats() {
     local transcode_err=0
 
     # --------------------------------------------------------------------------
-    # Tier 1: Radio Edit (128kbps CBR MP3 -> Public `web-mp3/` CDN folder)
+    # Tier 1A: Data Saver / Radio Edit (128kbps CBR MP3 -> Public `web-mp3/` CDN folder)
     # --------------------------------------------------------------------------
     # FFmpeg Flags Explained:
     #   - `$ART_FILE_PARAM`     : Unquoted intentionally so `-i album-art.jpg -map 0:a -map 1:v ...`
@@ -73,6 +75,26 @@ press_audio_formats() {
         -metadata publisher="Engine Room Records" -metadata copyright="CC BY-SA 4.0 - $t_year Michael P. Ragsdale / RaggieSoft" \
         -metadata comment="Free Stream Edition | $ai_disclaimer" \
         "web-mp3/$f_base.mp3" || transcode_err=1
+    fi
+
+    # --------------------------------------------------------------------------
+    # Tier 1B: High-Quality Stream (320kbps CBR MP3 -> Public `hq-mp3/` CDN folder)
+    # --------------------------------------------------------------------------
+    # WHY 320 KBPS CONSTANT BITRATE (`-b:a 320k`) FOR HIGH-QUALITY WEB STREAMING:
+    #   Unlike Variable Bitrate (`-q:a 0`), Constant Bitrate maps byte offsets
+    #   linearly to playback timestamps from `0:00` to the end of 10-minute Rock
+    #   Opera suites. That gives HTML5 `<audio>`, Service Worker `206 Partial
+    #   Content` byte-range offline scrubbing (`sw.js`), Apple `AVPlayer`, and
+    #   Windows `WebView2` instant, frame-accurate seeking and mid-song hot-swaps!
+    if [ ! -f "hq-mp3/$f_base.mp3" ] || [ "$OVERWRITE" = true ] || [ "$MINTED_NEW_ISRC" = true ]; then
+        ffmpeg -nostdin -hide_banner -loglevel error $local_ff_flag -i "$in_wav" $ART_FILE_PARAM \
+        -codec:a libmp3lame -b:a 320k -id3v2_version 3 -write_id3v1 1 \
+        -metadata title="$t_title" -metadata artist="$t_artist" -metadata album="$t_album" \
+        -metadata date="$t_year" -metadata track="$t_track" -metadata disc="$t_disc" -metadata genre="$t_genre" \
+        -metadata TSRC="$t_isrc" -metadata ISRC="$t_isrc" \
+        -metadata publisher="Engine Room Records" -metadata copyright="CC BY-SA 4.0 - $t_year Michael P. Ragsdale / RaggieSoft" \
+        -metadata comment="High-Quality Stream Edition (320 kbps) | $ai_disclaimer" \
+        "hq-mp3/$f_base.mp3" || transcode_err=1
     fi
 
     local vault_dir="${ALBUM_VAULT_DIR:-vault}"
