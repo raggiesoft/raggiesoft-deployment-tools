@@ -1158,6 +1158,12 @@ deploy_site "Studio Updates" "/home/michael/raggiesoft-updates" "/var/www/update
 # 15C. PROCESS THE GREAT BEYOND (`greatbeyond.raggiesoft.com` — Zero-Dependency Node ESM Static SSG `/dist`)
 deploy_site "The Great Beyond" "/home/michael/raggiesoft-greatbeyond" "/var/www/greatbeyond.raggiesoft.com" "/home/michael/raggiesoft-greatbeyond/dist"
 
+# 15D. PROCESS REPUBLICA DE VALDAURA (`valdaura.raggiesoft.com` — 7-Locale Zero-Dependency Node ESM Static SSG `/dist`)
+deploy_site "Republica de Valdaura" "/home/michael/raggiesoft-valdaura" "/var/www/valdaura.raggiesoft.com" "/home/michael/raggiesoft-valdaura/dist"
+
+# 15E. PROCESS CASTELD DE PIERALTA (`pieralta.raggiesoft.com` — 7-Locale Zero-Dependency Node ESM Static SSG `/dist`)
+deploy_site "Casteld de Pieralta" "/home/michael/raggiesoft-pieralta" "/var/www/pieralta.raggiesoft.com" "/home/michael/raggiesoft-pieralta/dist"
+
 # 16. PROCESS RAGGIESOFT LAUNCHER (`launcher.raggiesoft.com` — Fluent UI Web Components + TS + Vite Static SSG `/dist`)
 deploy_site "Launcher" "/home/michael/raggiesoft-launcher" "/var/www/launcher.raggiesoft.com" "/home/michael/raggiesoft-launcher/dist"
 

@@ -214,6 +214,8 @@ WAYSTATION_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/waystation"
 JESSICA_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/jessica"
 UPDATES_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/updates"
 GREATBEYOND_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/greatbeyond"
+VALDAURA_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/valdaura"
+PIERALTA_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/pieralta"
 LAUNCHER_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/launcher"
 A11Y_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/a11y"
 PORTFOLIO_ROOT="$SERVER_ROOT/michaelpragsdale.com/www"
@@ -381,9 +383,9 @@ function normalize_target_token() {
     case "$tok" in
         all|everything|"*") echo "all" ;;
         creative|narratives-and-books|media|consumer)
-            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates greatbeyond assets" ;;
+            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta assets" ;;
         books-only|books-and-narratives|book-push)
-            echo "narratives books lore crossroads cedarrun jessica updates greatbeyond hub cms assets" ;;
+            echo "narratives books lore crossroads cedarrun jessica updates greatbeyond valdaura pieralta hub cms assets" ;;
         music-only|music-push)
             echo "music engineroom stardust backstage updates hub assets" ;;
         desktop|desktop-apps)
@@ -408,6 +410,8 @@ function normalize_target_token() {
         jessica|jessica.raggiesoft.com) echo "jessica" ;;
         updates|updates.raggiesoft.com|raggiesoft-updates) echo "updates" ;;
         greatbeyond|great-beyond|greatbeyond.raggiesoft.com|raggiesoft-greatbeyond) echo "greatbeyond" ;;
+        valdaura|valdaura.raggiesoft.com|raggiesoft-valdaura) echo "valdaura" ;;
+        pieralta|pieralta.raggiesoft.com|raggiesoft-pieralta) echo "pieralta" ;;
         launcher|launcher.raggiesoft.com) echo "launcher" ;;
         a11y|a11y-web|accessibility-studio-web) echo "a11y-web" ;;
         studio-web|raggiesoftstudio.com|raggiesoft-studio) echo "studio-web" ;;
@@ -602,7 +606,7 @@ function has_unsynced_workspace_changes() {
         "$HUB_ROOT" "$CMS_ROOT" "$NARRATIVES_ROOT" "$NEBULAE_ROOT" "$BOOKS_ROOT"
         "$LORE_ROOT" "$MUSIC_ROOT" "$ENGINEROOM_ROOT" "$STARDUST_ROOT" "$CORPORATE_ROOT"
         "$STORETRAINER_ROOT" "$BACKSTAGE_ROOT" "$CEDARRUN_ROOT" "$CROSSROADS_ROOT"
-        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$GREATBEYOND_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
+        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$GREATBEYOND_ROOT" "$VALDAURA_ROOT" "$PIERALTA_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
         "$PORTFOLIO_ROOT" "$RAGGIESOFT_STUDIO_WEB_ROOT" "$RAGGIESOFT_DEV_WEB_ROOT"
         "$DEPLOYMENT_TOOLS_ROOT" "$NGINX_CONFIG_ROOT" "$DESKTOP_STORETRAINER_ROOT"
         "$DESKTOP_INSTALLER_STUDIO_ROOT" "$GITHUB_PROFILE_ROOT" "$ASSETS_ROOT"
@@ -1784,6 +1788,8 @@ function generate_sitemap() {
                 'https://jessica.raggiesoft.com/sitemap.xml',
                 'https://updates.raggiesoft.com/sitemap.xml',
                 'https://greatbeyond.raggiesoft.com/sitemap.xml',
+                'https://valdaura.raggiesoft.com/sitemap.xml',
+                'https://pieralta.raggiesoft.com/sitemap.xml',
                 'https://music.raggiesoft.com/sitemap.xml',
                 'https://lore.raggiesoft.com/sitemap.xml',
                 'https://engineroom.raggiesoft.com/sitemap.xml',
@@ -1870,6 +1876,8 @@ function submit_indexnow_pings() {
         "$JESSICA_ROOT/dist"
         "$UPDATES_ROOT/dist"
         "$GREATBEYOND_ROOT/dist"
+        "$VALDAURA_ROOT/dist"
+        "$PIERALTA_ROOT/dist"
         "$LAUNCHER_ROOT/dist"
         "$RAGGIESOFT_STUDIO_WEB_ROOT/dist"
         "$RAGGIESOFT_DEV_WEB_ROOT/dist"
@@ -2064,6 +2072,20 @@ function do_pull() {
         git clone https://github.com/raggiesoft/raggiesoft-greatbeyond.git "$GREATBEYOND_ROOT" 2>/dev/null || true
     elif [ -d "$GREATBEYOND_ROOT/.git" ] && (cd "$GREATBEYOND_ROOT" && git remote get-url origin &>/dev/null); then
         cd "$GREATBEYOND_ROOT" && git pull origin main
+    fi
+    if [ ! -d "$VALDAURA_ROOT" ]; then
+        echo "      > Repository missing. Cloning raggiesoft-valdaura from GitHub..."
+        mkdir -p "$(dirname "$VALDAURA_ROOT")"
+        git clone https://github.com/raggiesoft/raggiesoft-valdaura.git "$VALDAURA_ROOT" 2>/dev/null || true
+    elif [ -d "$VALDAURA_ROOT/.git" ] && (cd "$VALDAURA_ROOT" && git remote get-url origin &>/dev/null); then
+        cd "$VALDAURA_ROOT" && git pull origin main
+    fi
+    if [ ! -d "$PIERALTA_ROOT" ]; then
+        echo "      > Repository missing. Cloning raggiesoft-pieralta from GitHub..."
+        mkdir -p "$(dirname "$PIERALTA_ROOT")"
+        git clone https://github.com/raggiesoft/raggiesoft-pieralta.git "$PIERALTA_ROOT" 2>/dev/null || true
+    elif [ -d "$PIERALTA_ROOT/.git" ] && (cd "$PIERALTA_ROOT" && git remote get-url origin &>/dev/null); then
+        cd "$PIERALTA_ROOT" && git pull origin main
     fi
     if [ ! -d "$LAUNCHER_ROOT" ]; then
         echo "      > Repository missing. Cloning raggiesoft-launcher from GitHub..."
@@ -3053,6 +3075,62 @@ function do_push() {
                 echo "      ✓ Pending The Great Beyond code sent to GitHub."
             else
                 echo "      (The Great Beyond is clean and up to date.)"
+            fi
+        fi
+    fi
+
+    # 4.9987 REPUBLICA DE VALDAURA PUSH (`valdaura.raggiesoft.com` — 7-Locale Zero-Dependency Node ESM SSG)
+    if target_enabled "valdaura" && [ -d "$VALDAURA_ROOT" ] && [ -f "$VALDAURA_ROOT/package.json" ]; then
+        echo "   -> Packaging Republica de Valdaura Civic & Language Portal (valdaura.raggiesoft.com)..."
+        cd "$VALDAURA_ROOT"
+        run_non_interactive_npm run build
+        if [ $? -ne 0 ]; then
+            echo "🛑 JENNA: ABORTING! Republica de Valdaura SSG build failed in valdaura.raggiesoft.com."
+            exit 1
+        fi
+        if [ -d "$VALDAURA_ROOT/.git" ]; then
+            git add -A
+            if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
+                git commit -m "$COMMIT_MSG"
+                if git remote get-url origin &>/dev/null; then
+                    git push -u $FORCE_FLAG origin main
+                    echo "      ✓ Republica de Valdaura committed and sent to GitHub."
+                else
+                    echo "      ✓ Republica de Valdaura committed locally (awaiting GitHub 'origin' remote)."
+                fi
+            elif git remote get-url origin &>/dev/null && ( ! git rev-parse --verify origin/main &>/dev/null || [ "$(git log origin/main..HEAD 2>/dev/null)" ] ); then
+                git push -u $FORCE_FLAG origin main
+                echo "      ✓ Pending Republica de Valdaura code sent to GitHub."
+            else
+                echo "      (Republica de Valdaura is clean and up to date.)"
+            fi
+        fi
+    fi
+
+    # 4.9988 CASTÈLD DE PIERALTA PUSH (`pieralta.raggiesoft.com` — 7-Locale Zero-Dependency Node ESM SSG)
+    if target_enabled "pieralta" && [ -d "$PIERALTA_ROOT" ] && [ -f "$PIERALTA_ROOT/package.json" ]; then
+        echo "   -> Packaging Castèld de Pieralta Sanctuary & Checkpoint Delta Museum (pieralta.raggiesoft.com)..."
+        cd "$PIERALTA_ROOT"
+        run_non_interactive_npm run build
+        if [ $? -ne 0 ]; then
+            echo "🛑 JENNA: ABORTING! Castèld de Pieralta SSG build failed in pieralta.raggiesoft.com."
+            exit 1
+        fi
+        if [ -d "$PIERALTA_ROOT/.git" ]; then
+            git add -A
+            if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
+                git commit -m "$COMMIT_MSG"
+                if git remote get-url origin &>/dev/null; then
+                    git push -u $FORCE_FLAG origin main
+                    echo "      ✓ Castèld de Pieralta committed and sent to GitHub."
+                else
+                    echo "      ✓ Castèld de Pieralta committed locally (awaiting GitHub 'origin' remote)."
+                fi
+            elif git remote get-url origin &>/dev/null && ( ! git rev-parse --verify origin/main &>/dev/null || [ "$(git log origin/main..HEAD 2>/dev/null)" ] ); then
+                git push -u $FORCE_FLAG origin main
+                echo "      ✓ Pending Castèld de Pieralta code sent to GitHub."
+            else
+                echo "      (Castèld de Pieralta is clean and up to date.)"
             fi
         fi
     fi
