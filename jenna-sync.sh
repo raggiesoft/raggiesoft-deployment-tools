@@ -217,6 +217,7 @@ GREATBEYOND_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/greatbeyond"
 VALDAURA_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/valdaura"
 PIERALTA_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/pieralta"
 STORE_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/store"
+SETTINGS_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/settings"
 LAUNCHER_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/launcher"
 A11Y_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/a11y"
 PORTFOLIO_ROOT="$SERVER_ROOT/michaelpragsdale.com/www"
@@ -384,7 +385,7 @@ function normalize_target_token() {
     case "$tok" in
         all|everything|"*") echo "all" ;;
         creative|narratives-and-books|media|consumer)
-            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store assets" ;;
+            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store settings assets" ;;
         books-only|books-and-narratives|book-push)
             echo "narratives books lore crossroads cedarrun jessica updates greatbeyond valdaura pieralta hub cms assets" ;;
         music-only|music-push)
@@ -414,6 +415,7 @@ function normalize_target_token() {
         valdaura|valdaura.raggiesoft.com|raggiesoft-valdaura) echo "valdaura" ;;
         pieralta|pieralta.raggiesoft.com|raggiesoft-pieralta) echo "pieralta" ;;
         store|store.raggiesoft.com|raggiesoft-store) echo "store" ;;
+        settings|settings.raggiesoft.com|raggiesoft-settings) echo "settings" ;;
         launcher|launcher.raggiesoft.com) echo "launcher" ;;
         a11y|a11y-web|accessibility-studio-web) echo "a11y-web" ;;
         studio-web|raggiesoftstudio.com|raggiesoft-studio) echo "studio-web" ;;
@@ -479,7 +481,7 @@ function target_enabled() {
 
 function any_web_or_server_target_enabled() {
     local s
-    for s in hub cms narratives nebulae books lore music engineroom stardust corporate storetrainer-web backstage cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store launcher a11y-web studio-web dev-web portfolio nginx-config; do
+    for s in hub cms narratives nebulae books lore music engineroom stardust corporate storetrainer-web backstage cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store settings launcher a11y-web studio-web dev-web portfolio nginx-config; do
         if target_enabled "$s"; then
             return 0
         fi
@@ -608,7 +610,7 @@ function has_unsynced_workspace_changes() {
         "$HUB_ROOT" "$CMS_ROOT" "$NARRATIVES_ROOT" "$NEBULAE_ROOT" "$BOOKS_ROOT"
         "$LORE_ROOT" "$MUSIC_ROOT" "$ENGINEROOM_ROOT" "$STARDUST_ROOT" "$CORPORATE_ROOT"
         "$STORETRAINER_ROOT" "$BACKSTAGE_ROOT" "$CEDARRUN_ROOT" "$CROSSROADS_ROOT"
-        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$GREATBEYOND_ROOT" "$VALDAURA_ROOT" "$PIERALTA_ROOT" "$STORE_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
+        "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$GREATBEYOND_ROOT" "$VALDAURA_ROOT" "$PIERALTA_ROOT" "$STORE_ROOT" "$SETTINGS_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
         "$PORTFOLIO_ROOT" "$RAGGIESOFT_STUDIO_WEB_ROOT" "$RAGGIESOFT_DEV_WEB_ROOT"
         "$DEPLOYMENT_TOOLS_ROOT" "$NGINX_CONFIG_ROOT" "$DESKTOP_STORETRAINER_ROOT"
         "$DESKTOP_INSTALLER_STUDIO_ROOT" "$GITHUB_PROFILE_ROOT" "$ASSETS_ROOT"
@@ -1882,6 +1884,7 @@ function submit_indexnow_pings() {
         "$VALDAURA_ROOT/dist"
         "$PIERALTA_ROOT/dist"
         "$STORE_ROOT/dist"
+        "$SETTINGS_ROOT/dist"
         "$LAUNCHER_ROOT/dist"
         "$RAGGIESOFT_STUDIO_WEB_ROOT/dist"
         "$RAGGIESOFT_DEV_WEB_ROOT/dist"
@@ -2097,6 +2100,13 @@ function do_pull() {
         git clone https://github.com/raggiesoft/raggiesoft-store.git "$STORE_ROOT" 2>/dev/null || true
     elif [ -d "$STORE_ROOT/.git" ] && (cd "$STORE_ROOT" && git remote get-url origin &>/dev/null); then
         cd "$STORE_ROOT" && git pull origin main
+    fi
+    if [ ! -d "$SETTINGS_ROOT" ]; then
+        echo "      > Repository missing. Cloning raggiesoft-settings from GitHub..."
+        mkdir -p "$(dirname "$SETTINGS_ROOT")"
+        git clone https://github.com/raggiesoft/raggiesoft-settings.git "$SETTINGS_ROOT" 2>/dev/null || true
+    elif [ -d "$SETTINGS_ROOT/.git" ] && (cd "$SETTINGS_ROOT" && git remote get-url origin &>/dev/null); then
+        cd "$SETTINGS_ROOT" && git pull origin main
     fi
     if [ ! -d "$LAUNCHER_ROOT" ]; then
         echo "      > Repository missing. Cloning raggiesoft-launcher from GitHub..."
@@ -3170,6 +3180,34 @@ function do_push() {
                 echo "      ✓ Pending RaggieSoft Storefront code sent to GitHub."
             else
                 echo "      (RaggieSoft Storefront is clean and up to date.)"
+            fi
+        fi
+    fi
+
+    # 4.9989B RAGGIESOFT SETTINGS & PREFERENCES API PUSH (`settings.raggiesoft.com` — 9-Locale Zero-Dependency Node ESM SSG)
+    if target_enabled "settings" && [ -d "$SETTINGS_ROOT" ] && [ -f "$SETTINGS_ROOT/package.json" ]; then
+        echo "   -> Packaging RaggieSoft Settings & Preferences API (settings.raggiesoft.com)..."
+        cd "$SETTINGS_ROOT"
+        run_non_interactive_npm run build
+        if [ $? -ne 0 ]; then
+            echo "🛑 JENNA: ABORTING! RaggieSoft Settings SSG build failed in settings.raggiesoft.com."
+            exit 1
+        fi
+        if [ -d "$SETTINGS_ROOT/.git" ]; then
+            git add -A
+            if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
+                git commit -m "$COMMIT_MSG"
+                if git remote get-url origin &>/dev/null; then
+                    git push -u $FORCE_FLAG origin main
+                    echo "      ✓ RaggieSoft Settings committed and sent to GitHub."
+                else
+                    echo "      ✓ RaggieSoft Settings committed locally (awaiting GitHub 'origin' remote)."
+                fi
+            elif git remote get-url origin &>/dev/null && ( ! git rev-parse --verify origin/main &>/dev/null || [ "$(git log origin/main..HEAD 2>/dev/null)" ] ); then
+                git push -u $FORCE_FLAG origin main
+                echo "      ✓ Pending RaggieSoft Settings code sent to GitHub."
+            else
+                echo "      (RaggieSoft Settings is clean and up to date.)"
             fi
         fi
     fi

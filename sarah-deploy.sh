@@ -1167,6 +1167,9 @@ deploy_site "Casteld de Pieralta" "/home/michael/raggiesoft-pieralta" "/var/www/
 # 15F. PROCESS RAGGIESOFT OFFICIAL STOREFRONT (`store.raggiesoft.com` — Headless Fourthwall Zero-Dependency Node ESM Static SSG `/dist`)
 deploy_site "RaggieSoft Storefront" "/home/michael/raggiesoft-store" "/var/www/store.raggiesoft.com" "/home/michael/raggiesoft-store/dist"
 
+# 15G. PROCESS RAGGIESOFT SETTINGS (`settings.raggiesoft.com` — 9-Locale Account-Free Preferences Portal & PWA API `/dist`)
+deploy_site "RaggieSoft Settings" "/home/michael/raggiesoft-settings" "/var/www/settings.raggiesoft.com" "/home/michael/raggiesoft-settings/dist"
+
 # 16. PROCESS RAGGIESOFT LAUNCHER (`launcher.raggiesoft.com` — Fluent UI Web Components + TS + Vite Static SSG `/dist`)
 deploy_site "Launcher" "/home/michael/raggiesoft-launcher" "/var/www/launcher.raggiesoft.com" "/home/michael/raggiesoft-launcher/dist"
 
