@@ -1164,6 +1164,9 @@ deploy_site "Republica de Valdaura" "/home/michael/raggiesoft-valdaura" "/var/ww
 # 15E. PROCESS CASTELD DE PIERALTA (`pieralta.raggiesoft.com` — 7-Locale Zero-Dependency Node ESM Static SSG `/dist`)
 deploy_site "Casteld de Pieralta" "/home/michael/raggiesoft-pieralta" "/var/www/pieralta.raggiesoft.com" "/home/michael/raggiesoft-pieralta/dist"
 
+# 15F. PROCESS RAGGIESOFT OFFICIAL STOREFRONT (`store.raggiesoft.com` — Headless Fourthwall Zero-Dependency Node ESM Static SSG `/dist`)
+deploy_site "RaggieSoft Storefront" "/home/michael/raggiesoft-store" "/var/www/store.raggiesoft.com" "/home/michael/raggiesoft-store/dist"
+
 # 16. PROCESS RAGGIESOFT LAUNCHER (`launcher.raggiesoft.com` — Fluent UI Web Components + TS + Vite Static SSG `/dist`)
 deploy_site "Launcher" "/home/michael/raggiesoft-launcher" "/var/www/launcher.raggiesoft.com" "/home/michael/raggiesoft-launcher/dist"
 
