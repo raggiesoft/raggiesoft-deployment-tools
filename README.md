@@ -17,6 +17,8 @@ Centralized CI/CD build-gate, static content compilation, audio mastering, and n
   Idempotent studio media pipeline performing multi-core FFmpeg audio normalization, Broadcast Wave Format (BWF) RIFF/BEXT metadata stamping, human-verified WebVTT (`NOTE SYNC_TYPE: HUMAN_VERIFIED`) caption validation, DistroKid metadata verification, and multi-tier archive packaging while keeping 24-bit WAV masters isolated off public cloud storage.
 - **[`claire.sh`](./claire.sh) (Deterministic Build Artifact Cleaner):**
   Idempotent workspace and studio build-cache sweeper.
+- **[`emulate-1990s-35mm.py`](./emulate-1990s-35mm.py) (1990s 35mm Color-Negative Film & Quartz Date-Back Developer):**
+  Pure-Pillow (`PIL`) command-line photo lab that develops any single image (`--input`/`--output`) or batch folder (`--input-dir`/`--output-dir`) into an authentic 1990s 35mm color-negative print (`kodak-gold-400`, `fujicolor-1990`, `kodak-portra-1990` with highlight halation, analog toe/shoulder roll-off, luminance-weighted silver-halide grain, and spherical lens vignette), plus an optional 2x-supersampled glowing 14-segment red-orange LED camera quartz date stamp (`--date "DEC 14 '90"`).
 
 ## License
 
