@@ -68,6 +68,16 @@ while read -r tracks_file; do
     
     ALBUM_JSON="album.json"
     ART_FILE="album-art.jpg"
+    # Apple Music & DistroKid require unstamped cover art containing ONLY the
+    # Artist Name and Album Title (`album-art-clean.jpg`), whereas first-party
+    # RaggieSoft websites, MP3 ID3 tags, and download archives display the
+    # bottom-right band-logo-stamped `album-art.jpg` (except `1992-friction`,
+    # which stays unstamped everywhere).
+    CLEAN_ART_FILE="album-art-clean.jpg"
+    DSP_SOURCE_ART="$ART_FILE"
+    if [ -f "$CLEAN_ART_FILE" ]; then
+        DSP_SOURCE_ART="$CLEAN_ART_FILE"
+    fi
 
     # Failsafe guard if `album.json` disappeared mid-run
     if [ ! -f "$ALBUM_JSON" ]; then
@@ -181,10 +191,12 @@ while read -r tracks_file; do
     # --------------------------------------------------------------------------
     UPSCALED_ART="streaming-services/album-art/$ART_FILE"
     
-    # Upscale raw `album-art.jpg` (`-s 4` = 4x scale, `-n realesrgan-x4plus` neural model) when missing or overwriting
-    if [ -f "$ART_FILE" ] && [ ! -f "$UPSCALED_ART" ] && [ "$METADATA_ONLY" = false ]; then
+    # Upscale clean unstamped `$DSP_SOURCE_ART` (`album-art-clean.jpg` when present,
+    # falling back to `album-art.jpg`) into `streaming-services/album-art/album-art.jpg`
+    # (`3000x3000` Apple Music / DistroKid master) when missing or overwriting:
+    if [ -f "$DSP_SOURCE_ART" ] && [ ! -f "$UPSCALED_ART" ] && [ "$METADATA_ONLY" = false ]; then
         if [ "$USE_UPSCALER" = true ]; then
-            echo "      🖼️ HARPER: Upscaling album art ($ART_FILE)..."
+            echo "      🖼️ HARPER: Upscaling clean DSP album art ($DSP_SOURCE_ART)..."
             if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
                 MODELS_PATH="$UPSCALER_BASE/windows/models"
             elif [[ "$OSTYPE" == "darwin"* ]]; then
@@ -198,14 +210,14 @@ while read -r tracks_file; do
                 UPSCALER_ARGS="-t 100"
             fi
             
-            "$UPSCALER_CMD" -n realesrgan-x4plus -i "$ART_FILE" -o "$UPSCALED_ART" -s 4 -m "$MODELS_PATH" -f jpg $UPSCALER_ARGS > /dev/null 2>&1
+            "$UPSCALER_CMD" -n realesrgan-x4plus -i "$DSP_SOURCE_ART" -o "$UPSCALED_ART" -s 4 -m "$MODELS_PATH" -f jpg $UPSCALER_ARGS > /dev/null 2>&1
         else
-            echo "      🖼️ HARPER: Copying album art (Upscaler disabled)..."
-            cp "$ART_FILE" "$UPSCALED_ART"
+            echo "      🖼️ HARPER: Copying clean DSP album art ($DSP_SOURCE_ART; Upscaler disabled)..."
+            cp "$DSP_SOURCE_ART" "$UPSCALED_ART"
         fi
-    elif [ -f "$ART_FILE" ] && [ "$OVERWRITE" = true ]; then
+    elif [ -f "$DSP_SOURCE_ART" ] && [ "$OVERWRITE" = true ]; then
         if [ "$USE_UPSCALER" = true ]; then
-            echo "      🖼️ HARPER: Re-upscaling album art ($ART_FILE)..."
+            echo "      🖼️ HARPER: Re-upscaling clean DSP album art ($DSP_SOURCE_ART)..."
             if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
                 MODELS_PATH="$UPSCALER_BASE/windows/models"
             elif [[ "$OSTYPE" == "darwin"* ]]; then
@@ -219,10 +231,10 @@ while read -r tracks_file; do
                 UPSCALER_ARGS="-t 100"
             fi
             
-            "$UPSCALER_CMD" -n realesrgan-x4plus -i "$ART_FILE" -o "$UPSCALED_ART" -s 4 -m "$MODELS_PATH" -f jpg $UPSCALER_ARGS > /dev/null 2>&1
+            "$UPSCALER_CMD" -n realesrgan-x4plus -i "$DSP_SOURCE_ART" -o "$UPSCALED_ART" -s 4 -m "$MODELS_PATH" -f jpg $UPSCALER_ARGS > /dev/null 2>&1
         else
-            echo "      🖼️ HARPER: Re-copying album art (Upscaler disabled)..."
-            cp "$ART_FILE" "$UPSCALED_ART"
+            echo "      🖼️ HARPER: Re-copying clean DSP album art ($DSP_SOURCE_ART; Upscaler disabled)..."
+            cp "$DSP_SOURCE_ART" "$UPSCALED_ART"
         fi
     fi
 
