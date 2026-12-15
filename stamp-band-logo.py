@@ -196,6 +196,7 @@ RGB_CUTOUT_ARTISTS: Tuple[str, ...] = (
     "fractured-prisms",
     "mana-canvas",
     "the-arctic-symphony-project",
+    "the-hoshizora-ensemble",
     "the-paper-wall",
 )
 
@@ -277,6 +278,7 @@ def extract_emblem_rgba(
         circular_core_r: Dict[str, float] = {
             "crimson-node": 0.432 * w,
             "the-arctic-symphony-project": 0.435 * w,
+            "the-hoshizora-ensemble": 0.452 * w,
             "the-paper-wall": 0.485 * w,
         }
         core_r = circular_core_r.get(slug, 0.0)
@@ -626,13 +628,17 @@ def main() -> int:
         converted = 0
         for slug in RGB_CUTOUT_ARTISTS:
             logo_p = os.path.join(ARTISTS_DIR, slug, "band-logo.png")
-            if not os.path.isfile(logo_p):
+            jpg_fallback = os.path.join(ARTISTS_DIR, slug, "band-logo.jpg")
+            already_rgba = False
+            if os.path.isfile(logo_p):
+                with Image.open(logo_p) as cur:
+                    already_rgba = is_logo_transparent(cur)
+                if already_rgba and not args.preview_dir:
+                    print(f"  [already RGBA] {slug}/band-logo.png")
+                    continue
+            elif not os.path.isfile(jpg_fallback):
                 continue
-            with Image.open(logo_p) as cur:
-                already_rgba = is_logo_transparent(cur)
-            if already_rgba and not args.preview_dir:
-                print(f"  [already RGBA] {slug}/band-logo.png")
-                continue
+
             backup_dir = os.path.join(
                 WORKSPACE_ROOT,
                 "ai-staging",
@@ -641,7 +647,7 @@ def main() -> int:
             )
             src_for_cutout = os.path.join(backup_dir, f"{slug}-band-logo-rgb-orig.png")
             if not os.path.isfile(src_for_cutout):
-                src_for_cutout = logo_p
+                src_for_cutout = logo_p if os.path.isfile(logo_p) else jpg_fallback
             rgba = extract_emblem_rgba(src_for_cutout, slug)
             if args.preview_dir:
                 os.makedirs(args.preview_dir, exist_ok=True)
@@ -651,7 +657,7 @@ def main() -> int:
             else:
                 os.makedirs(backup_dir, exist_ok=True)
                 backup_p = os.path.join(backup_dir, f"{slug}-band-logo-rgb-orig.png")
-                if not os.path.isfile(backup_p) and not already_rgba:
+                if not os.path.isfile(backup_p) and not already_rgba and os.path.isfile(logo_p):
                     shutil.copy2(logo_p, backup_p)
                 rgba.save(logo_p, format="PNG", optimize=True)
                 print(f"  [converted to 512x512 RGBA] {slug}/band-logo.png (backup in ai-staging)")

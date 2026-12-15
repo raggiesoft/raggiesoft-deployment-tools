@@ -21,8 +21,12 @@ Centralized CI/CD build-gate, static content compilation, audio mastering, and n
   Pure-Pillow (`PIL`) command-line photo lab that develops any single image (`--input`/`--output`) or batch folder (`--input-dir`/`--output-dir`) into an authentic 1990s 35mm color-negative print (`kodak-gold-400`, `fujicolor-1990`, `kodak-portra-1990` with highlight halation, analog toe/shoulder roll-off, luminance-weighted silver-halide grain, and spherical lens vignette), plus an optional 2x-supersampled glowing 14-segment red-orange LED camera quartz date stamp (`--date "DEC 14 '90"`).
 - **[`emulate-vhs.py`](./emulate-vhs.py) (NTSC Helical-Scan VHS & `4:3` Pan & Scan Video Developer):**
   Pure-Pillow (`PIL`) composite video processor modeling separate Luma (`Y` + RF ringing halo) and Color-Under Chroma (`Cb/Cr` bleed & delay), `7.5 IRE` NTSC black pedestal, `480i` scanlines, `--tape {broadcast-1987,camcorder-sp,worn-ep}`, optional `16:9` / OG to `4:3` Pan & Scan (`--aspect {keep,4:3,4:3-pillarbox}` + `--pan-x {auto,0.0..1.0}`), blocky `5x7` VCR/camcorder OSD (`--osd`, `--date`), and 3-phase 1980s music-television lower-third credit chyrons (`--three-phase --chyron`).
-- **[`stamp-band-logo.py`](./stamp-band-logo.py) (Artist Emblem Stamper for `album-art.jpg` & `social-preview.jpg`):**
-  Pure-Pillow (`PIL`) deterministic stamper placing an artist's transparent `band-logo.png` onto the bottom-right corner of regenerated `album-art.jpg` sleeves (`12.5%` *Electric Color* height ratio) and `social-preview.jpg` banners (`14.5%` height ratio) with a soft elevation drop-shadow halo.
+- **[`stamp-band-logo.py`](./stamp-band-logo.py) (Artist Emblem Stamper & `512x512` `RGBA` Cutout Lab):**
+  Pure-Pillow (`PIL`) deterministic stamper that preserves unstamped Apple Music / DSP masters (`album-art-clean.jpg` & `social-preview-clean.jpg`), extracts normalized `512x512` transparent `RGBA` medallions (`--extract-rgba-logos`), permanently exempts `1992-friction`, and stamps `album-art.jpg` (`12.5%` *Electric Color* height ratio) and `social-preview.jpg` (`13.8%` height ratio).
+- **[`compile-distrokid-lyrics.py`](./compile-distrokid-lyrics.py) (DistroKid Plain Lyrics Formatter & 8-Rule Linter):**
+  Parses `ai-staging/distro-kid-lyrics.md` in exact DistroKid table order, cross-checks sung vocals against each song's human-verified `.vtt` file, formats every vocal song to pass DistroKid's 8 automated rules (`0` lint violations), and outputs per-track `.txt` sheets + `DISTROKID-MISSING-LYRICS-MASTER.md`.
+- **[`render-story-cinema-mp4.py`](./render-story-cinema-mp4.py) (Zero-AI-Credit FFmpeg Story Cinema YouTube `.mp4` + `.vtt` Exporter):**
+  Combines lossless Master WAVs from `raggiesoft-vaults/` with `3x` supersampled FFmpeg `zoompan` Ken Burns motion, rock-steady 3-phase VHS OSD/chyron dissolves, and true optical `xfade` cross-dissolves into caption-free `1920x1080` H.264 `.mp4` videos alongside ready-to-upload `.vtt` closed captions.
 
 ## License
 
