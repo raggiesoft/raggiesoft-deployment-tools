@@ -19,6 +19,8 @@ Centralized CI/CD build-gate, static content compilation, audio mastering, and n
   Idempotent workspace and studio build-cache sweeper.
 - **[`emulate-1990s-35mm.py`](./emulate-1990s-35mm.py) (1990s 35mm Color-Negative Film & Quartz Date-Back Developer):**
   Pure-Pillow (`PIL`) command-line photo lab that develops any single image (`--input`/`--output`) or batch folder (`--input-dir`/`--output-dir`) into an authentic 1990s 35mm color-negative print (`kodak-gold-400`, `fujicolor-1990`, `kodak-portra-1990` with highlight halation, analog toe/shoulder roll-off, luminance-weighted silver-halide grain, and spherical lens vignette), plus an optional 2x-supersampled glowing 14-segment red-orange LED camera quartz date stamp (`--date "DEC 14 '90"`).
+- **[`emulate-vhs.py`](./emulate-vhs.py) (NTSC Helical-Scan VHS & `4:3` Pan & Scan Video Developer):**
+  Pure-Pillow (`PIL`) composite video processor modeling separate Luma (`Y` + RF ringing halo) and Color-Under Chroma (`Cb/Cr` bleed & delay), `7.5 IRE` NTSC black pedestal, `480i` scanlines, `--tape {broadcast-1987,camcorder-sp,worn-ep}`, optional `16:9` / OG to `4:3` Pan & Scan (`--aspect {keep,4:3,4:3-pillarbox}` + `--pan-x {auto,0.0..1.0}`), blocky `5x7` VCR/camcorder OSD (`--osd`, `--date`), and 1980s music-television lower-third credit chyrons (`--chyron`).
 
 ## License
 
