@@ -320,8 +320,19 @@ const allowedExtraMusicUrls = new Set([
   'https://music.raggiesoft.com',
   'https://music.raggiesoft.com/',
   'https://music.raggiesoft.com/radio',
-  'https://music.raggiesoft.com/settings'
+  'https://music.raggiesoft.com/settings',
+  'https://music.raggiesoft.com/embed.js'
 ]);
+const musicBuildDir = path.join(serversRoot, 'raggiesoft.com/subdomains/music/build');
+function isBuiltMusicEmbedUrl(normalizedUrl) {
+  const prefix = 'https://music.raggiesoft.com/embed/';
+  if (!normalizedUrl.startsWith(prefix)) return false;
+  const rel = normalizedUrl.slice('https://music.raggiesoft.com/'.length);
+  return (
+    fs.existsSync(path.join(musicBuildDir, `${rel}.html`)) ||
+    fs.existsSync(path.join(musicBuildDir, rel, 'index.html'))
+  );
+}
 
 /**
  * Recursively walks a directory (`withFileTypes: true` avoids an extra `fs.statSync` call per file!)
@@ -404,7 +415,8 @@ for (const root of scanRoots) {
           !validMusicUrls.has(normalized) &&
           !validMusicUrls.has(rootNormalized) &&
           !allowedExtraMusicUrls.has(rawUrl) &&
-          !allowedExtraMusicUrls.has(normalized)
+          !allowedExtraMusicUrls.has(normalized) &&
+          !isBuiltMusicEmbedUrl(normalized)
         ) {
           brokenCrossLinks.push({ file: path.relative(serversRoot, file), url: rawUrl });
         }
