@@ -76,6 +76,7 @@ ASSETS_BOOKS_DIR = os.path.join(
 LOGOS_DIR = os.path.join(ASSETS_BOOKS_DIR, "images", "logos")
 COVERS_2X3_DIR = os.path.join(ASSETS_BOOKS_DIR, "images", "covers", "2x3")
 COVERS_OG_DIR = os.path.join(ASSETS_BOOKS_DIR, "images", "covers", "og")
+COVER_BACKUPS_DIR = os.path.join(WORKSPACE_ROOT, "ai-staging", "cover-backups")
 NARRATIVES_BOOKS_DIR = os.path.join(
     WORKSPACE_ROOT, "raggiesoft-servers", "raggiesoft-narratives", "books"
 )
@@ -281,12 +282,20 @@ def main() -> int:
         directions = args.directions or detect_book_directions(args.book)
         seal_img = load_cropped_seal(directions)
         targets = [
-            ("2:3 Cover", os.path.join(COVERS_2X3_DIR, f"{args.book}.jpg")),
-            ("16:9 OG Cover", os.path.join(COVERS_OG_DIR, f"{args.book}.jpg")),
+            ("2:3 Cover", "2x3", os.path.join(COVERS_2X3_DIR, f"{args.book}.jpg")),
+            ("16:9 OG Cover", "og", os.path.join(COVERS_OG_DIR, f"{args.book}.jpg")),
         ]
         stamped_any = False
-        for label, path in targets:
+        os.makedirs(COVER_BACKUPS_DIR, exist_ok=True)
+        for label, kind_tag, path in targets:
             if os.path.isfile(path):
+                # Preserve a clean unstamped backup inside `ai-staging/cover-backups/` on first stamp
+                # so un-bolting a Story Crossroads edition can restore the raw cover instantaneously!
+                backup_path = os.path.join(COVER_BACKUPS_DIR, f"{args.book}-{kind_tag}-unstamped.jpg")
+                if not os.path.isfile(backup_path):
+                    import shutil
+                    shutil.copy2(path, backup_path)
+                    print(f"[BACKUP] Saved unstamped {label} -> {backup_path}")
                 w, h, d = stamp_cover_image(
                     path, path, seal_img, position=args.position, scale_override=args.scale
                 )
