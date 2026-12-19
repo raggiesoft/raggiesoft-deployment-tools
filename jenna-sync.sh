@@ -208,6 +208,7 @@ STARDUST_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/stardust"
 CORPORATE_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/corporate"
 STORETRAINER_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/storetrainer"
 BACKSTAGE_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/backstage"
+PLANETARIUM_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/planetarium"
 CEDARRUN_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/cedarrun"
 CROSSROADS_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/crossroads"
 WAYSTATION_ROOT="$SERVER_ROOT/raggiesoft.com/subdomains/waystation"
@@ -373,9 +374,9 @@ ACTIVE_LOCK_HEARTBEAT=0
 #
 # Presets:
 #   - `creative`   : hub,cms,narratives,nebulae,books,lore,music,engineroom,stardust,
-#                    corporate,backstage,cedarrun,crossroads,waystation,jessica,assets
+#                    corporate,backstage,planetarium,cedarrun,crossroads,waystation,jessica,assets
 #   - `books-only` : narratives,books,lore,crossroads,cedarrun,jessica,hub,cms,assets
-#   - `music-only` : music,engineroom,stardust,backstage,hub,assets
+#   - `music-only` : music,engineroom,stardust,backstage,planetarium,hub,assets
 #   - `desktop`    : delivery-studio,accessibility-studio,storetrainer
 #   - `studio`     : delivery-studio,accessibility-studio,storetrainer,a11y-web,
 #                    studio-web,dev-web,launcher,assets
@@ -385,11 +386,11 @@ function normalize_target_token() {
     case "$tok" in
         all|everything|"*") echo "all" ;;
         creative|narratives-and-books|media|consumer)
-            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store settings assets" ;;
+            echo "hub cms narratives nebulae books lore music engineroom stardust corporate backstage planetarium cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store settings assets" ;;
         books-only|books-and-narratives|book-push)
             echo "narratives books lore crossroads cedarrun jessica updates greatbeyond valdaura pieralta hub cms assets" ;;
         music-only|music-push)
-            echo "music engineroom stardust store backstage updates hub assets" ;;
+            echo "music engineroom stardust store backstage planetarium updates hub assets" ;;
         desktop|desktop-apps)
             echo "delivery-studio accessibility-studio storetrainer updates" ;;
         studio|b2b)
@@ -406,6 +407,7 @@ function normalize_target_token() {
         corporate|corporate.raggiesoft.com) echo "corporate" ;;
         storetrainer-web|storetrainer.raggiesoft.com) echo "storetrainer-web" ;;
         backstage|backstage.raggiesoft.com) echo "backstage" ;;
+        planetarium|planetarium.raggiesoft.com|raggiesoft-planetarium) echo "planetarium" ;;
         cedarrun|cedarrun.raggiesoft.com) echo "cedarrun" ;;
         crossroads|crossroads.raggiesoft.com) echo "crossroads" ;;
         waystation|waystation.raggiesoft.com) echo "waystation" ;;
@@ -481,7 +483,7 @@ function target_enabled() {
 
 function any_web_or_server_target_enabled() {
     local s
-    for s in hub cms narratives nebulae books lore music engineroom stardust corporate storetrainer-web backstage cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store settings launcher a11y-web studio-web dev-web portfolio nginx-config; do
+    for s in hub cms narratives nebulae books lore music engineroom stardust corporate storetrainer-web backstage planetarium cedarrun crossroads waystation jessica updates greatbeyond valdaura pieralta store settings launcher a11y-web studio-web dev-web portfolio nginx-config; do
         if target_enabled "$s"; then
             return 0
         fi
@@ -609,7 +611,7 @@ function has_unsynced_workspace_changes() {
     local all_repos=(
         "$HUB_ROOT" "$CMS_ROOT" "$NARRATIVES_ROOT" "$NEBULAE_ROOT" "$BOOKS_ROOT"
         "$LORE_ROOT" "$MUSIC_ROOT" "$ENGINEROOM_ROOT" "$STARDUST_ROOT" "$CORPORATE_ROOT"
-        "$STORETRAINER_ROOT" "$BACKSTAGE_ROOT" "$CEDARRUN_ROOT" "$CROSSROADS_ROOT"
+        "$STORETRAINER_ROOT" "$BACKSTAGE_ROOT" "$PLANETARIUM_ROOT" "$CEDARRUN_ROOT" "$CROSSROADS_ROOT"
         "$WAYSTATION_ROOT" "$JESSICA_ROOT" "$UPDATES_ROOT" "$GREATBEYOND_ROOT" "$VALDAURA_ROOT" "$PIERALTA_ROOT" "$STORE_ROOT" "$SETTINGS_ROOT" "$LAUNCHER_ROOT" "$A11Y_ROOT"
         "$PORTFOLIO_ROOT" "$RAGGIESOFT_STUDIO_WEB_ROOT" "$RAGGIESOFT_DEV_WEB_ROOT"
         "$DEPLOYMENT_TOOLS_ROOT" "$NGINX_CONFIG_ROOT" "$DESKTOP_STORETRAINER_ROOT"
@@ -1427,7 +1429,10 @@ function run_integrity_check() {
                     if (!in_array(\$gExt, \$glyphAllowedExts, true)) { continue; }
                     \$gTxt = @file_get_contents(\$gFile->getPathname());
                     if (!is_string(\$gTxt) || \$gTxt === '') { continue; }
-                    if (preg_match(\$aiGlyphRegex, \$gTxt, \$gMatch)) {
+                    // Sole Sparkle-Rule Exemption: the Engine Room Records Planetarium (planetarium.raggiesoft.com)
+                    // is literally about stars, so star & sparkle glyphs are welcome ONLY inside its own folder.
+                    \$isPlanetariumGlyphExempt = (strpos(\$gPathNorm, '/raggiesoft.com/subdomains/planetarium/') !== false);
+                    if (!\$isPlanetariumGlyphExempt && preg_match(\$aiGlyphRegex, \$gTxt, \$gMatch)) {
                         echo \"❌ FATAL AI-SHORTHAND SPARKLE GLYPH FAIL: [\$gPathNorm] contains banned AI-shorthand glyph '\" . \$gMatch[0] . \"'! Replace with a domain-specific non-sparkle icon.\\n\";
                         \$hasErrors = true;
                     }
@@ -1800,6 +1805,7 @@ function generate_sitemap() {
                 'https://engineroom.raggiesoft.com/sitemap.xml',
                 'https://stardust.raggiesoft.com/sitemap.xml',
                 'https://backstage.raggiesoft.com/sitemap.xml',
+                'https://planetarium.raggiesoft.com/sitemap.xml',
                 'https://corporate.raggiesoft.com/sitemap.xml',
                 'https://storetrainer.raggiesoft.com/sitemap.xml',
                 'https://nebulae.raggiesoft.com/sitemap.xml',
@@ -2037,6 +2043,13 @@ function do_pull() {
     fi
     if [ -d "$BACKSTAGE_ROOT/.git" ] && (cd "$BACKSTAGE_ROOT" && git remote get-url origin &>/dev/null); then
         cd "$BACKSTAGE_ROOT" && git pull origin main
+    fi
+    if [ ! -d "$PLANETARIUM_ROOT" ]; then
+        echo "      > Repository missing. Cloning raggiesoft-planetarium from GitHub..."
+        mkdir -p "$(dirname "$PLANETARIUM_ROOT")"
+        git clone https://github.com/raggiesoft/raggiesoft-planetarium.git "$PLANETARIUM_ROOT" 2>/dev/null || true
+    elif [ -d "$PLANETARIUM_ROOT/.git" ] && (cd "$PLANETARIUM_ROOT" && git remote get-url origin &>/dev/null); then
+        cd "$PLANETARIUM_ROOT" && git pull origin main
     fi
     if [ ! -d "$CEDARRUN_ROOT" ]; then
         echo "      > Repository missing. Cloning raggiesoft-cedar-run from GitHub..."
@@ -2909,6 +2922,47 @@ function do_push() {
                 echo "      ✓ Pending RaggieSoft Backstage code sent to GitHub."
             else
                 echo "      (RaggieSoft Backstage is clean and up to date.)"
+            fi
+        fi
+    fi
+
+    # 4.992 ENGINE ROOM RECORDS PLANETARIUM PUSH (`planetarium.raggiesoft.com` — server-side PHP 8.5 + Web Awesome Pro)
+    # No npm build: the site is plain PHP. Before committing, Jenna:
+    #   1. refreshes `data/shows.json` from The Listening Room catalog (`php bin/sync-catalog.php`),
+    #   2. runs `php -l` (PHP's built-in syntax checker) on every `.php` file, aborting on any error.
+    if target_enabled "planetarium" && [ -d "$PLANETARIUM_ROOT" ] && [ -f "$PLANETARIUM_ROOT/public/index.php" ]; then
+        echo "   -> Packaging Engine Room Records Planetarium (planetarium.raggiesoft.com)..."
+        cd "$PLANETARIUM_ROOT"
+        if ! php bin/sync-catalog.php < /dev/null; then
+            echo "🛑 JENNA: ABORTING! Planetarium show-data sync failed (php bin/sync-catalog.php)."
+            exit 1
+        fi
+        PLANETARIUM_LINT_FAIL=0
+        while IFS= read -r -d '' pl_php; do
+            if ! php -l "$pl_php" > /dev/null; then
+                echo "🛑 JENNA: PHP syntax error in $pl_php"
+                PLANETARIUM_LINT_FAIL=1
+            fi
+        done < <(find "$PLANETARIUM_ROOT" -name '*.php' -not -path '*/.git/*' -print0)
+        if [ "$PLANETARIUM_LINT_FAIL" -ne 0 ]; then
+            echo "🛑 JENNA: ABORTING! PHP lint failed in planetarium.raggiesoft.com."
+            exit 1
+        fi
+        if [ -d "$PLANETARIUM_ROOT/.git" ]; then
+            git add -A
+            if ! git diff-index --quiet HEAD -- 2>/dev/null || ! git rev-parse --verify HEAD &>/dev/null; then
+                git commit -m "$COMMIT_MSG"
+                if git remote get-url origin &>/dev/null; then
+                    git push -u $FORCE_FLAG origin main
+                    echo "      ✓ Planetarium committed and sent to GitHub."
+                else
+                    echo "      ✓ Planetarium committed locally (awaiting GitHub 'origin' remote)."
+                fi
+            elif git remote get-url origin &>/dev/null && ( ! git rev-parse --verify origin/main &>/dev/null || [ "$(git log origin/main..HEAD 2>/dev/null)" ] ); then
+                git push -u $FORCE_FLAG origin main
+                echo "      ✓ Pending Planetarium code sent to GitHub."
+            else
+                echo "      (Planetarium is clean and up to date.)"
             fi
         fi
     fi

@@ -1140,6 +1140,12 @@ deploy_site "StoreTrainer" "/home/michael/raggiesoft-storetrainer" "/var/www/sto
 # 11. PROCESS RAGGIESOFT BACKSTAGE (`backstage.raggiesoft.com` — Web Awesome Pro + Font Awesome Pro+ PWA `/dist`)
 deploy_site "Backstage" "/home/michael/raggiesoft-backstage" "/var/www/backstage.raggiesoft.com" "/home/michael/raggiesoft-backstage/dist"
 
+# 11b. PROCESS ENGINE ROOM RECORDS PLANETARIUM (`planetarium.raggiesoft.com` — server-side PHP 8.5 + Web Awesome Pro)
+#   No build step and no `$4` sync folder: like Books, the WHOLE repo is copied to the
+#   showroom. Nginx's `root` points at `/var/www/planetarium.raggiesoft.com/public`, so the
+#   PHP classes (`app/`), templates and `data/` stay one level above the public web root.
+deploy_site "Planetarium" "/home/michael/raggiesoft-planetarium" "/var/www/planetarium.raggiesoft.com"
+
 # 12. PROCESS CEDAR RUN LAUNCHPAD (`cedarrun.raggiesoft.com` — SolidJS + TypeScript + Vite Static SSG `/dist`)
 deploy_site "Cedar Run" "/home/michael/raggiesoft-cedar-run" "/var/www/cedarrun.raggiesoft.com" "/home/michael/raggiesoft-cedar-run/dist"
 

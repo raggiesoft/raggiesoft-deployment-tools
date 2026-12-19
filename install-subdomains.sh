@@ -114,6 +114,7 @@ WEB_ROOTS=(
     "/var/www/corporate.raggiesoft.com"
     "/var/www/storetrainer.raggiesoft.com"
     "/var/www/backstage.raggiesoft.com"
+    "/var/www/planetarium.raggiesoft.com"
     "/var/www/nebulae.raggiesoft.com"
     "/var/www/music.raggiesoft.com"
     "/var/www/lore.raggiesoft.com"
@@ -154,6 +155,7 @@ REPOS=(
     "raggiesoft-corporate"
     "raggiesoft-storetrainer"
     "raggiesoft-backstage"
+    "raggiesoft-planetarium"
 )
 
 for repo in "${REPOS[@]}"; do
@@ -186,6 +188,7 @@ VHOSTS=(
     "corporate.raggiesoft.com.conf"
     "storetrainer.raggiesoft.com.conf"
     "backstage.raggiesoft.com.conf"
+    "planetarium.raggiesoft.com.conf"
     "nebulae.raggiesoft.com.conf"
     "music.raggiesoft.com.conf"
     "books.raggiesoft.com.conf"
@@ -256,6 +259,7 @@ echo "   • https://stardust.raggiesoft.com     (The Stardust Engine — Nuxt 4
 echo "   • https://corporate.raggiesoft.com    (RaggieSoft Media — Bootstrap 5.3.8)"
 echo "   • https://storetrainer.raggiesoft.com (StoreTrainer — Vanilla TS + Win32)"
 echo "   • https://backstage.raggiesoft.com    (RaggieSoft Backstage — Web Awesome Pro)"
+echo "   • https://planetarium.raggiesoft.com  (Engine Room Records Planetarium — PHP 8.5 + Web Awesome Pro)"
 echo "   • https://nebulae.raggiesoft.com      (Cosmic Visualizer)"
 echo "   • https://music.raggiesoft.com        (The Listening Room — SvelteKit 2)"
 echo "   • https://books.raggiesoft.com        (RaggieSoft Book Reader — PHP 8.5 SPA)"
