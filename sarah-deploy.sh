@@ -93,7 +93,7 @@ if command -v flock >/dev/null 2>&1 && [ "${SARAH_LOCK_HELD:-0}" != "1" ]; then
         # so the lock releases cleanly without needing manual SSH intervention.
         if ! flock -w 15 9; then
             echo "⏳ SARAH: Active lock held >15s; clearing any wedged git fetch and waiting..."
-            pkill -u "$(id -u)" -f 'git.*fetch origin main' 2>/dev/null || true
+            pkill -u "$(id -u)" -f '[g]it.*fetch origin main' 2>/dev/null || true
             if ! flock -w 90 9; then
                 echo "⚠️  SARAH: Timed out waiting for active deployment lock."
                 exit 1
