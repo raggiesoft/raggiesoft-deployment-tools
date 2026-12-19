@@ -115,7 +115,13 @@ readonly INDEXNOW_KEY="726167676965736f6674696e6465786e"
 #   discards body noise, and `|| echo "000"` ensures network hiccups NEVER fail cron!).
 function notify_indexnow_for_webroot() {
     local WEB_ROOT="$1"
-    if [ ! -f "$WEB_ROOT/${INDEXNOW_KEY}.txt" ]; then
+    # Support both top-level webroots (`/var/www/<site>/<key>.txt`) and PHP front-controller
+    # apps whose public document root sits inside `public/` (`/var/www/<site>/public/<key>.txt`).
+    local PUBLIC_ROOT="$WEB_ROOT"
+    if [ ! -f "$PUBLIC_ROOT/${INDEXNOW_KEY}.txt" ] && [ -f "$WEB_ROOT/public/${INDEXNOW_KEY}.txt" ]; then
+        PUBLIC_ROOT="$WEB_ROOT/public"
+    fi
+    if [ ! -f "$PUBLIC_ROOT/${INDEXNOW_KEY}.txt" ]; then
         return 0
     fi
     if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
@@ -123,7 +129,7 @@ function notify_indexnow_for_webroot() {
     fi
 
     local PAYLOAD
-    PAYLOAD=$(python3 - "$WEB_ROOT" "$INDEXNOW_KEY" <<'PYEOF' 2>/dev/null || true
+    PAYLOAD=$(python3 - "$PUBLIC_ROOT" "$INDEXNOW_KEY" <<'PYEOF' 2>/dev/null || true
 import sys, os, glob, json, urllib.parse, xml.etree.ElementTree as ET
 
 web_root, key = sys.argv[1], sys.argv[2]
@@ -824,13 +830,25 @@ function deploy_site() {
         JUST_CLONED=true
     fi
 
-    # Empty Showroom Check (`ls -A` lists all entries except `.` and `..`):
+    # Empty or Incomplete Showroom Check (`ls -A` lists all entries except `.` and `..`):
     # Right after `install-subdomains.sh` or `sync_nginx_vhosts` creates a brand-new empty
-    # `/var/www/<site>` folder, `LOCAL == REMOTE` might already be true in Git—checking
-    # `WEB_ROOT_EMPTY` ensures Sarah populates the empty `/var/www/<site>` folder anyway!
+    # `/var/www/<site>` (or `/var/www/<site>/public` before sibling `app/`/`templates/`/`data/`
+    # directories are synced), `LOCAL == REMOTE` might already be true in Git—checking both an
+    # empty `$WEB_ROOT` AND any missing top-level `$SYNC_DIR` entry ensures Sarah hydrates it!
     local WEB_ROOT_EMPTY=false
     if [ ! -d "$WEB_ROOT" ] || [ -z "$(ls -A "$WEB_ROOT" 2>/dev/null)" ]; then
         WEB_ROOT_EMPTY=true
+    elif [ -d "$SYNC_DIR" ]; then
+        local req_entry req_base
+        for req_entry in "$SYNC_DIR"/*; do
+            [ -e "$req_entry" ] || continue
+            req_base=$(basename "$req_entry")
+            [ "$req_base" = "README.md" ] && continue
+            if [ ! -e "$WEB_ROOT/$req_base" ]; then
+                WEB_ROOT_EMPTY=true
+                break
+            fi
+        done
     fi
 
     cd "$REPO_DIR" || return
@@ -900,6 +918,26 @@ function deploy_site() {
     find "$WEB_ROOT" -type d -exec chmod 755 {} +
     find "$WEB_ROOT" -type f -exec chmod 644 {} +
     notify_indexnow_for_webroot "$WEB_ROOT"
+
+    # Local loopback HTTPS health verification (`--resolve <host>:443:127.0.0.1`):
+    # Tests the real Nginx + PHP-FPM / static stack right on `127.0.0.1:443` so any 5xx
+    # error is surfaced immediately in Sarah's deployment log (never failing `cron`).
+    local VHOST_CANDIDATE
+    VHOST_CANDIDATE=$(basename "$WEB_ROOT")
+    if [[ "$VHOST_CANDIDATE" == *.* ]] && command -v curl >/dev/null 2>&1; then
+        local LOCAL_HTTP_CODE
+        LOCAL_HTTP_CODE=$(curl -ksS -o /dev/null -w "%{http_code}" --max-time 5 \
+            --resolve "${VHOST_CANDIDATE}:443:127.0.0.1" \
+            "https://${VHOST_CANDIDATE}/" 2>/dev/null || echo "000")
+        echo "   -> Local HTTPS health check (${VHOST_CANDIDATE}): HTTP ${LOCAL_HTTP_CODE}"
+        if [[ "$LOCAL_HTTP_CODE" == 5* ]]; then
+            local ERR_LOG_GUESS="/var/log/nginx/${VHOST_CANDIDATE%.com}_error.log"
+            if [ -r "$ERR_LOG_GUESS" ]; then
+                echo "   ⚠️ Tail of $ERR_LOG_GUESS:"
+                tail -n 10 "$ERR_LOG_GUESS" 2>/dev/null || true
+            fi
+        fi
+    fi
     echo "✅ SARAH: $SITE_NAME Deployment Complete."
 }
 
@@ -1007,17 +1045,33 @@ function sync_nginx_vhosts() {
         return 0
     fi
 
-    # 1. Ensure any declared `/var/www/*` root exists (skipping already-existing dirs)
+    # 1. Ensure any declared `/var/www/*` root (AND every intermediate parent directory
+    #    under `/var/www/`, e.g. `/var/www/planetarium.raggiesoft.com` when Nginx `root`
+    #    points at `/var/www/planetarium.raggiesoft.com/public`) exists and is writable by
+    #    `michael` (`michael:www-data`, `755`).
+    #    WHY WALK UP TO `/var/www`?
+    #      `sudo mkdir -p /var/www/site/public` creates BOTH `/var/www/site` and
+    #      `/var/www/site/public` owned by `root:root`! Walking every ancestor directory up
+    #      to `/var/www` and healing any non-writable (`! -w`) folder ensures user `michael`
+    #      can always `rsync` sibling folders (`app/`, `templates/`, `data/`) without hitting
+    #      `Permission denied` (which would leave `public/index.php` without `app/` -> HTTP 500!).
     local DECLARED_ROOTS
     DECLARED_ROOTS=$(awk '$1 == "root" { gsub(/;/, "", $2); if ($2 ~ /^\/var\/www\//) print $2 }' "${CONF_FILES[@]}" | sort -u)
     while IFS= read -r web_dir; do
         [ -z "$web_dir" ] && continue
         if [ ! -d "$web_dir" ]; then
             sudo -n mkdir -p "$web_dir"
-            sudo -n chown michael:www-data "$web_dir"
-            sudo -n chmod 755 "$web_dir"
             echo "📂 SARAH: Provisioned new showroom directory $web_dir."
         fi
+        local check_dir="$web_dir"
+        while [[ "$check_dir" == /var/www/* ]] && [ "$check_dir" != "/var/www" ]; do
+            if [ ! -w "$check_dir" ]; then
+                sudo -n chown michael:www-data "$check_dir"
+                sudo -n chmod 755 "$check_dir"
+                echo "🔧 SARAH: Healed showroom directory ownership (michael:www-data): $check_dir"
+            fi
+            check_dir=$(dirname "$check_dir")
+        done
     done <<< "$DECLARED_ROOTS"
 
     # 2. Fast byte-for-byte diff check (`cmp -s`) across all managed `.conf` files
