@@ -66,22 +66,36 @@ if [ "$EUID" -eq 0 ]; then
     exit 1
 fi
 
-# NON-BLOCKING SINGLE-INSTANCE MUTEX (`flock -n`):
-# Prevents `sarah.timer` (every 5 min) and `jenna-sync.sh`'s SSH wakeup from ever running
-# two overlapping deployments at the same time! Note: preserved across self-upgrade `exec`
-# via `SARAH_LOCK_HELD=1` so re-execing Sarah inherits file descriptor 9 cleanly.
+# Save original CLI flags (`"$@"`) into a Bash array so if Sarah pulls an updated version
+# of `sarah-deploy.sh` during Step 0, `exec` can pass the exact same flags (`--force-reset`, `--wait`) along!
+SARAH_ORIG_ARGS=("$@")
+FORCE_RESET=false
+WAIT_FOR_LOCK=false
+for sarah_arg in "$@"; do
+    case "$sarah_arg" in
+        --force-reset) FORCE_RESET=true ;;
+        --wait) WAIT_FOR_LOCK=true ;;
+    esac
+done
+
+# SINGLE-INSTANCE MUTEX (`flock`):
+# - `sarah.timer` (every 5 min, no `--wait`) uses non-blocking `flock -n 9` so background timers never stack up.
+# - `jenna-sync.sh` SSH wakeup passes `--wait` (`flock -w 120 9`) so if a 5-minute timer tick started 1 second
+#   earlier, Jenna waits cleanly for that tick to finish and then immediately deploys the brand-new commit!
+# - Preserved across self-upgrade `exec` via `SARAH_LOCK_HELD=1` so re-execing Sarah inherits FD 9 cleanly.
 if command -v flock >/dev/null 2>&1 && [ "${SARAH_LOCK_HELD:-0}" != "1" ]; then
     exec 9>/tmp/sarah-deploy.lock
-    if ! flock -n 9; then
+    if [ "$WAIT_FOR_LOCK" = true ]; then
+        if ! flock -w 120 9; then
+            echo "⚠️  SARAH: Timed out waiting 120s for active deployment lock."
+            exit 1
+        fi
+    elif ! flock -n 9; then
         echo "ℹ️  SARAH: Another deployment is already running; skipping overlapping run."
         exit 0
     fi
     export SARAH_LOCK_HELD=1
 fi
-
-# Save original CLI flags (`"$@"`) into a Bash array so if Sarah pulls an updated version
-# of `sarah-deploy.sh` during Step 0, `exec` can pass the exact same flags (`--force-reset`) along!
-SARAH_ORIG_ARGS=("$@")
 
 # Self-healing symlink (`-L` tests if a path is a symbolic link):
 # Ensures `/home/michael/sarah-deploy.sh` (targeted by `sarah.service`) always points to
@@ -90,11 +104,7 @@ if [ -f "/home/michael/raggiesoft-deployment-tools/sarah-deploy.sh" ] && [ ! -L 
     ln -sf "/home/michael/raggiesoft-deployment-tools/sarah-deploy.sh" "/home/michael/sarah-deploy.sh" 2>/dev/null || true
 fi
 
-FORCE_RESET=false
-
-# Optional `--force-reset` flag bypasses Git SHA comparisons and forces `git clean -fdx` + full `rsync`
-if [ "$1" == "--force-reset" ]; then
-    FORCE_RESET=true
+if [ "$FORCE_RESET" = true ]; then
     echo "🚨 SARAH: NUCLEAR OVERRIDE INITIATED. Forcing a clean deployment..."
 fi
 
@@ -1283,6 +1293,21 @@ function deploy_companion_webroot() {
 deploy_site "RaggieSoft Developer Hub" "/home/michael/raggiesoft-dev" "/var/www/raggiesoft.dev" "/home/michael/raggiesoft-dev/dist"
 deploy_companion_webroot "RaggieScript Docs (raggiescript.raggiesoft.dev)" "/home/michael/raggiesoft-dev/build/raggiescript" "/var/www/raggiescript.raggiesoft.dev"
 deploy_companion_webroot "Fin# Docs (finsharp.raggiesoft.dev)" "/home/michael/raggiesoft-dev/build/finsharp" "/var/www/finsharp.raggiesoft.dev"
+
+# When invoked interactively / via Jenna SSH wakeup (`--wait`), print a concise loopback
+# health pulse for PHP front-controller properties (`raggiesoft.com`, `books.raggiesoft.com`,
+# `planetarium.raggiesoft.com`) so live PHP-FPM health is verified even on no-op runs.
+if [ "$WAIT_FOR_LOCK" = true ] && command -v curl >/dev/null 2>&1; then
+    for php_host in "raggiesoft.com" "books.raggiesoft.com" "planetarium.raggiesoft.com"; do
+        php_code=$(curl -ksS -o /dev/null -w "%{http_code}" --max-time 5 \
+            --resolve "${php_host}:443:127.0.0.1" \
+            "https://${php_host}/" 2>/dev/null || echo "000")
+        echo "🩺 SARAH PHP-FPM PULSE: https://${php_host}/ -> HTTP ${php_code}"
+        if [[ "$php_code" == 5* ]] && [ -r "/var/log/nginx/${php_host%.com}_error.log" ]; then
+            tail -n 10 "/var/log/nginx/${php_host%.com}_error.log" 2>/dev/null || true
+        fi
+    done
+fi
 
 
 
