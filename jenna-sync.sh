@@ -1853,7 +1853,7 @@ function trigger_remote_sarah_deploy() {
     echo "👱‍♀️ JENNA: Checking SSH link to NYC1 host (142.93.244.239) for instant Sarah wakeup..."
     if run_with_timeout 5 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=4 michael@142.93.244.239 true >/dev/null 2>&1; then
         echo "      ✓ Connected to NYC1 host! Waking Sarah for immediate live deployment..."
-        if run_with_timeout 240 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 michael@142.93.244.239 '/home/michael/sarah-deploy.sh --wait'; then
+        if run_with_timeout 240 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 michael@142.93.244.239 'pkill -u michael -f "git.*fetch origin main" 2>/dev/null || true; /home/michael/sarah-deploy.sh --wait'; then
             echo "      ✓ Sarah completed live server sync (web roots, scripts, and Nginx verified)."
         else
             echo "      ⚠️  Remote Sarah wakeup exited non-zero or timed out; sarah.timer will reconcile automatically."

@@ -51,6 +51,8 @@ export GIT_MERGE_AUTOEDIT=no
 export GIT_EDITOR=true
 export GIT_PAGER=cat
 export PAGER=cat
+export GIT_HTTP_LOW_SPEED_LIMIT=1000
+export GIT_HTTP_LOW_SPEED_TIME=10
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10"
 
 # SECURITY CHECK: SARAH REFUSES TO RUN AS ROOT (`$EUID -eq 0`)
@@ -86,9 +88,16 @@ done
 if command -v flock >/dev/null 2>&1 && [ "${SARAH_LOCK_HELD:-0}" != "1" ]; then
     exec 9>/tmp/sarah-deploy.lock
     if [ "$WAIT_FOR_LOCK" = true ]; then
-        if ! flock -w 120 9; then
-            echo "⚠️  SARAH: Timed out waiting 120s for active deployment lock."
-            exit 1
+        # If an older pre-timeout background run is wedged inside an unbounded `git fetch`,
+        # wait 15s politely first, then unstick any wedged `git fetch` owned by `michael`
+        # so the lock releases cleanly without needing manual SSH intervention.
+        if ! flock -w 15 9; then
+            echo "⏳ SARAH: Active lock held >15s; clearing any wedged git fetch and waiting..."
+            pkill -u "$(id -u)" -f 'git.*fetch origin main' 2>/dev/null || true
+            if ! flock -w 90 9; then
+                echo "⚠️  SARAH: Timed out waiting for active deployment lock."
+                exit 1
+            fi
         fi
     elif ! flock -n 9; then
         echo "ℹ️  SARAH: Another deployment is already running; skipping overlapping run."
@@ -863,8 +872,14 @@ function deploy_site() {
 
     cd "$REPO_DIR" || return
 
-    # `git fetch origin main` downloads commit metadata from GitHub into `.git/` WITHOUT touching working files yet.
-    git fetch origin main
+    # Heal remote URL to public HTTPS and bound `git fetch` to 20 seconds with
+    # credential helpers disabled so a single slow/wedged repo can NEVER block
+    # the rest of the 23-site deployment pipeline!
+    git remote set-url origin "https://github.com/raggiesoft/$(basename "$REPO_DIR").git" 2>/dev/null || true
+    if ! timeout 20 git -c credential.helper= fetch origin main; then
+        echo "⚠️ SARAH: git fetch timed out or failed for $SITE_NAME; skipping repo check."
+        return
+    fi
 
     # `git rev-parse` resolves a branch/pointer into its exact 40-character SHA-1 commit hash!
     LOCAL=$(git rev-parse HEAD)
@@ -984,7 +999,11 @@ function sync_infra_repo() {
     fi
 
     cd "$REPO_DIR" || return
-    git fetch origin main
+    git remote set-url origin "https://github.com/raggiesoft/$(basename "$REPO_DIR").git" 2>/dev/null || true
+    if ! timeout 20 git -c credential.helper= fetch origin main; then
+        echo "⚠️ SARAH: git fetch timed out or failed for $REPO_LABEL; skipping infra check."
+        return
+    fi
 
     LOCAL=$(git rev-parse HEAD)
     REMOTE=$(git rev-parse origin/main)
@@ -1180,6 +1199,12 @@ deploy_site "Nebulae" "/home/michael/raggiesoft-nebulae" "/var/www/nebulae.raggi
 # 3. PROCESS STARDUST ENGINE LIBRARY (RaggieSoft Book Reader PHP 8.5 SPA — deploys from repo root)
 deploy_site "Books" "/home/michael/raggiesoft-book-library" "/var/www/raggiesoft-book-library"
 
+# 3b. PROCESS ENGINE ROOM RECORDS PLANETARIUM (`planetarium.raggiesoft.com` — server-side PHP 8.5 + Web Awesome Pro 3.16.0)
+#   Grouped alongside Hub, Nebulae, and Books so all PHP 8.5 front-controller apps deploy first.
+#   Nginx's `root` points at `/var/www/planetarium.raggiesoft.com/public`, keeping `app/`,
+#   `templates/`, `data/`, and `bin/` one level above the public web root.
+deploy_site "Planetarium" "/home/michael/raggiesoft-planetarium" "/var/www/planetarium.raggiesoft.com"
+
 # 4. PROCESS LORE GRAPH (Next.js 16 + React 19 Static Export — deploys from `/out` subfolder)
 deploy_site "Lore" "/home/michael/raggiesoft-lore" "/var/www/lore.raggiesoft.com" "/home/michael/raggiesoft-lore/out"
 
@@ -1203,12 +1228,6 @@ deploy_site "StoreTrainer" "/home/michael/raggiesoft-storetrainer" "/var/www/sto
 
 # 11. PROCESS RAGGIESOFT BACKSTAGE (`backstage.raggiesoft.com` — Web Awesome Pro + Font Awesome Pro+ PWA `/dist`)
 deploy_site "Backstage" "/home/michael/raggiesoft-backstage" "/var/www/backstage.raggiesoft.com" "/home/michael/raggiesoft-backstage/dist"
-
-# 11b. PROCESS ENGINE ROOM RECORDS PLANETARIUM (`planetarium.raggiesoft.com` — server-side PHP 8.5 + Web Awesome Pro)
-#   No build step and no `$4` sync folder: like Books, the WHOLE repo is copied to the
-#   showroom. Nginx's `root` points at `/var/www/planetarium.raggiesoft.com/public`, so the
-#   PHP classes (`app/`), templates and `data/` stay one level above the public web root.
-deploy_site "Planetarium" "/home/michael/raggiesoft-planetarium" "/var/www/planetarium.raggiesoft.com"
 
 # 12. PROCESS CEDAR RUN LAUNCHPAD (`cedarrun.raggiesoft.com` — SolidJS + TypeScript + Vite Static SSG `/dist`)
 deploy_site "Cedar Run" "/home/michael/raggiesoft-cedar-run" "/var/www/cedarrun.raggiesoft.com" "/home/michael/raggiesoft-cedar-run/dist"
