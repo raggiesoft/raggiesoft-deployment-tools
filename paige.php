@@ -1544,12 +1544,14 @@ foreach ($narrativeDirs as $narrativeDir) {
     $compiledCrossroadsById = [];
     $compiledPathsMap = [];
     $compiledSegmentsMap = [];
+    $compiledDefaultPath = null;
     $trunkEras = [];
     $crossroadsManifestPath = $narrativeDir . '/crossroads.json';
 
     if (is_file($crossroadsManifestPath)) {
         $rawCxDoc = json_decode((string)@file_get_contents($crossroadsManifestPath), true);
         $rawCxList = is_array($rawCxDoc['crossroads'] ?? null) ? $rawCxDoc['crossroads'] : [];
+        $rawDefaultPath = is_array($rawCxDoc['default_path'] ?? null) ? $rawCxDoc['default_path'] : null;
 
         // Step 1: Pre-compile all `paths_dir` containers referenced by any Crossroads option
         $containerTrees = ['' => $tocBooks];
@@ -2152,6 +2154,200 @@ foreach ($narrativeDirs as $narrativeDir) {
         $sliceContainerIntoSegments('', $tocBooks, '__root__', [], null, null);
         $trunkEras = $compiledSegmentsMap['__root__']['eras'] ?? $tocBooks;
 
+        // Step 4B: Validate optional `default_path` ("Original Storyline" for originally-linear novels)
+        //          and run an O(V^2) DAG Must-Lattice Fixed-Point Pass so partial sub-branch rejoins
+        //          (e.g., `nichole` Split 4 -> Split 5 in Rhode Island, or `alex-chloe` Split 5 -> Split 6)
+        //          preserve their mandatory common-ancestor `required_choices` + 1-click `fallback_choices`!
+        $validDefaultChoices = [];
+        if (is_array($rawDefaultPath) && is_array($rawDefaultPath['choices'] ?? null)) {
+            foreach ($rawDefaultPath['choices'] as $defCxId => $defOptId) {
+                $defCxKey = trim((string)$defCxId);
+                $defOptKey = trim((string)$defOptId);
+                if ($defCxKey === '' || $defOptKey === '') {
+                    continue;
+                }
+                if (!isset($compiledCrossroadsById[$defCxKey]) || !isset($compiledSegmentsMap[$defOptKey])) {
+                    fwrite(STDERR, "\n❌ [Crossroads Default Path Error in '{$seriesSlug}']: Invalid default_path mapping '{$defCxKey}' => '{$defOptKey}'.\n");
+                    exit(1);
+                }
+                $validDefaultChoices[$defCxKey] = $defOptKey;
+            }
+            if (!empty($validDefaultChoices)) {
+                $compiledDefaultPath = [
+                    'label'       => trim((string)($rawDefaultPath['label'] ?? 'Original Storyline')),
+                    'description' => trim((string)($rawDefaultPath['description'] ?? 'Follow the complete story route as originally written before Story Crossroads branches were added.')),
+                    'choices'     => (object)$validDefaultChoices,
+                ];
+            }
+        }
+
+        // Enforce Bolted-On Linear Story Preservation Gate (`ORIGINAL-LINEAR-STORY-ARC.md` <-> `default_path`):
+        //   Whenever Story Crossroads is bolted onto an originally linear novel (`alex-chloe`, `nichole`, or any
+        //   future converted linear novel), BOTH `lore/parked-crossroads/<slug>/ORIGINAL-LINEAR-STORY-ARC.md`
+        //   (for revert safety) AND `default_path` in `books/<slug>/crossroads.json` (for reader Original Storyline
+        //   routing) MUST be present together!
+        $baselineLinearLedgerPath = dirname($narrativeDir, 2) . '/lore/parked-crossroads/' . $seriesSlug . '/ORIGINAL-LINEAR-STORY-ARC.md';
+        $hasBaselineLinearLedger = is_file($baselineLinearLedgerPath);
+        if ($hasBaselineLinearLedger && $compiledDefaultPath === null) {
+            fwrite(STDERR, "\n❌ [Bolted-On Crossroads Preservation Gate Failed for '{$seriesSlug}']:\n");
+            fwrite(STDERR, "   Found '{$baselineLinearLedgerPath}',\n");
+            fwrite(STDERR, "   so `books/{$seriesSlug}/crossroads.json` MUST declare top-level `\"default_path\"` (`\"Original Storyline\"`).\n");
+            exit(1);
+        }
+        if ($compiledDefaultPath !== null && !$hasBaselineLinearLedger) {
+            fwrite(STDERR, "\n❌ [Bolted-On Crossroads Preservation Gate Failed for '{$seriesSlug}']:\n");
+            fwrite(STDERR, "   `books/{$seriesSlug}/crossroads.json` declares `\"default_path\"`, so you MUST also save the\n");
+            fwrite(STDERR, "   pre-Crossroads linear story ledger at '{$baselineLinearLedgerPath}'!\n");
+            exit(1);
+        }
+
+        // Plain-English Teaching Note on Must-Lattice Dataflow Analysis (`$segMust` / `$cxMust`):
+        //   Imagine walking every possible trail from `__root__` through the branching novel:
+        //     - If EVERY possible trail that reaches Signpost #5 (`magnapad-voice-revolution-2010` in `nichole`)
+        //       had to pass through `S1 = pack...`, `S2 = head-north...`, and `S3 = decline-condo...`, then those
+        //       three choices are 100% mandatory (`required_choices`) for Signpost #5—even though Signpost #4's
+        //       two Rhode Island sub-branches rejoined at `e009/c001/p001.md`!
+        //     - Conversely, if trails from ALL options of Signpost #1 eventually reach Signpost #20 (`waystation`)
+        //       or Signpost #2 (`cedar-run`), then intersecting their choice maps yields `{}` (zero forced overwrite!).
+        //   Computing key-value set intersections iteratively across our acyclic segment graph runs in O(V^2) time
+        //   (under 1 millisecond even on novels with 20+ sequential multi-way diamonds!).
+        $segMust = ['__root__' => []];
+        $cxMust  = [];
+        $segPref = ['__root__' => []];
+        $cxPref  = [];
+
+        // Helper closure scoring how closely a candidate choice map aligns with `$validDefaultChoices`
+        // so `fallback_choices` prefers the Original Storyline (or inline trunk) when deep-jumping on a fresh device.
+        $scorePreferredPath = static function (array $candMap) use ($validDefaultChoices): int {
+            $score = 0;
+            foreach ($candMap as $k => $v) {
+                if (isset($validDefaultChoices[$k]) && $validDefaultChoices[$k] === $v) {
+                    $score += 10;
+                } elseif (str_ends_with((string)$v, '-mainline')) {
+                    $score += 3;
+                }
+            }
+            return $score;
+        };
+
+        $latticeChanged = true;
+        $maxLatticePasses = count($compiledSegmentsMap) + count($compiledCrossroadsById) + 4;
+        $latticePass = 0;
+        while ($latticeChanged && $latticePass < $maxLatticePasses) {
+            $latticeChanged = false;
+            $latticePass++;
+
+            foreach ($compiledSegmentsMap as $sId => $sNode) {
+                if (!array_key_exists($sId, $segMust)) {
+                    continue;
+                }
+                $nextCxKey = isset($sNode['next_crossroads_id']) && $sNode['next_crossroads_id'] !== null
+                    ? trim((string)$sNode['next_crossroads_id'])
+                    : '';
+                if ($nextCxKey === '' || !isset($compiledCrossroadsById[$nextCxKey])) {
+                    continue;
+                }
+
+                $incomingMust = $segMust[$sId];
+                if (!array_key_exists($nextCxKey, $cxMust)) {
+                    $cxMust[$nextCxKey] = $incomingMust;
+                    $latticeChanged = true;
+                } else {
+                    $intersected = [];
+                    foreach ($cxMust[$nextCxKey] as $mk => $mv) {
+                        if (isset($incomingMust[$mk]) && $incomingMust[$mk] === $mv) {
+                            $intersected[$mk] = $mv;
+                        }
+                    }
+                    if ($intersected !== $cxMust[$nextCxKey]) {
+                        $cxMust[$nextCxKey] = $intersected;
+                        $latticeChanged = true;
+                    }
+                }
+
+                $incomingPref = $segPref[$sId] ?? $incomingMust;
+                if (!array_key_exists($nextCxKey, $cxPref) ||
+                    $scorePreferredPath($incomingPref) > $scorePreferredPath($cxPref[$nextCxKey])) {
+                    if (($cxPref[$nextCxKey] ?? null) !== $incomingPref) {
+                        $cxPref[$nextCxKey] = $incomingPref;
+                        $latticeChanged = true;
+                    }
+                }
+
+                foreach (($compiledCrossroadsById[$nextCxKey]['_option_Order'] ?? []) as $childOptId) {
+                    if (!isset($compiledSegmentsMap[$childOptId])) {
+                        continue;
+                    }
+                    $nextSegMust = $cxMust[$nextCxKey];
+                    $nextSegMust[$nextCxKey] = $childOptId;
+                    if (!array_key_exists($childOptId, $segMust) || $segMust[$childOptId] !== $nextSegMust) {
+                        $segMust[$childOptId] = $nextSegMust;
+                        $latticeChanged = true;
+                    }
+
+                    $nextSegPref = $cxPref[$nextCxKey] ?? $cxMust[$nextCxKey];
+                    $nextSegPref[$nextCxKey] = $childOptId;
+                    if (!array_key_exists($childOptId, $segPref) || $segPref[$childOptId] !== $nextSegPref) {
+                        $segPref[$childOptId] = $nextSegPref;
+                        $latticeChanged = true;
+                    }
+                }
+            }
+        }
+
+        // Write exact Must-Lattice `required_choices`, 1-click `fallback_choices`, and `is_default_path` flags
+        // back onto `$compiledCrossroadsById`, `$compiledSegmentsMap`, `$compiledPathsMap`, and non-shared `$routeData`!
+        foreach ($compiledCrossroadsById as $cxKeyUpd => &$cxNodeUpd) {
+            if (isset($cxMust[$cxKeyUpd])) {
+                $cxNodeUpd['required_choices'] = (object)$cxMust[$cxKeyUpd];
+            }
+            $cxNodeUpd['fallback_choices'] = (object)($cxPref[$cxKeyUpd] ?? []);
+        }
+        unset($cxNodeUpd);
+
+        foreach ($compiledSegmentsMap as $segKeyUpd => &$segNodeUpd) {
+            if ($segKeyUpd === '__root__') {
+                continue;
+            }
+            $exactReqMap = $segMust[$segKeyUpd] ?? (array)$segNodeUpd['required_choices'];
+            $exactPrefMap = $segPref[$segKeyUpd] ?? $exactReqMap;
+            $parentCxKey = (string)($segNodeUpd['crossroads_id'] ?? '');
+            $isDefaultOpt = ($parentCxKey !== '' && ($validDefaultChoices[$parentCxKey] ?? '') === $segKeyUpd);
+
+            $segNodeUpd['required_choices'] = (object)$exactReqMap;
+            $segNodeUpd['fallback_choices'] = (object)$exactPrefMap;
+            $segNodeUpd['is_default_path']  = $isDefaultOpt;
+
+            foreach ($segNodeUpd['eras'] as &$seUpd) {
+                if (!empty($seUpd['path_id']) && $seUpd['path_id'] === $segKeyUpd) {
+                    $seUpd['required_choices'] = (object)$exactReqMap;
+                }
+                foreach ($seUpd['chapters'] as &$scUpd) {
+                    if (!empty($scUpd['path_id']) && $scUpd['path_id'] === $segKeyUpd) {
+                        $scUpd['required_choices'] = (object)$exactReqMap;
+                    }
+                    foreach ($scUpd['parts'] as &$spUpd) {
+                        $spFpUpd = (string)($spUpd['file_path'] ?? '');
+                        if (empty($sharedPostRejoinRelPaths[$spFpUpd])) {
+                            $spUpd['required_choices'] = (object)$exactReqMap;
+                            $fullRUrlUpd = '/raggiesoft-books/books' . ($spUpd['url'] ?? '');
+                            if (isset($routeData[$fullRUrlUpd])) {
+                                $routeData[$fullRUrlUpd]['requiredChoices'] = (object)$exactReqMap;
+                            }
+                        }
+                    }
+                    unset($spUpd);
+                }
+                unset($scUpd);
+            }
+            unset($seUpd);
+
+            if (isset($compiledPathsMap[$segKeyUpd])) {
+                $compiledPathsMap[$segKeyUpd] = $segNodeUpd;
+            }
+        }
+        unset($segNodeUpd);
+
         // Step 5: Automated Story Crossroads Anti-Bleed Gate (`forbidden_terms`, `story_path:` YAML, & cross-branch hyperlinks).
         // When writing an interactive novel with alternate timelines (e.g., Option A vs. Option B),
         // an author must NEVER accidentally reference an event/character unique to Option B inside Option A!
@@ -2414,6 +2610,7 @@ foreach ($narrativeDirs as $narrativeDir) {
         }
         echo "  [Crossroads Registry] Verified all {$verifiedSplitCount} splits & {$verifiedOptionCount} option slugs in llms-story-crossroads-slugs.txt.\n";
 
+        $signpostOrdinal = 0;
         foreach ($rawCxList as $rawCx) {
             $cxId = trim((string)($rawCx['id'] ?? ''));
             if (!isset($compiledCrossroadsById[$cxId])) {
@@ -2434,6 +2631,8 @@ foreach ($narrativeDirs as $narrativeDir) {
                     'entry_part'       => $seg['entry_part'],
                     'entry_url'        => $seg['entry_url'],
                     'required_choices' => $seg['required_choices'],
+                    'fallback_choices' => $seg['fallback_choices'] ?? $seg['required_choices'],
+                    'is_default_path'  => !empty($seg['is_default_path']),
                     'part_count'       => $seg['part_count'],
                     'word_count'       => $seg['word_count'],
                     'reading_minutes'  => $seg['reading_minutes'],
@@ -2443,15 +2642,18 @@ foreach ($narrativeDirs as $narrativeDir) {
             if (empty($hydratedOpts)) {
                 continue;
             }
+            $signpostOrdinal++;
             $trigRUrl = $cxPending['_trig_route_url'];
             $finalCx = [
                 'id'               => $cxPending['id'],
+                'signpost_num'     => $signpostOrdinal,
                 'trigger_part'     => $cxPending['trigger_part'],
                 'trigger_url'      => $cxPending['trigger_url'],
                 'kicker'           => $cxPending['kicker'],
                 'title'            => $cxPending['title'],
                 'prompt'           => $cxPending['prompt'],
                 'required_choices' => $cxPending['required_choices'],
+                'fallback_choices' => $cxPending['fallback_choices'] ?? $cxPending['required_choices'],
                 'options'          => $hydratedOpts,
             ];
             $compiledCrossroadsList[] = $finalCx;
@@ -2770,6 +2972,9 @@ foreach ($narrativeDirs as $narrativeDir) {
         }
         if (!empty($compiledCrossroadsList)) {
             $newRouteData['common']['crossroads'] = $compiledCrossroadsList;
+            if ($compiledDefaultPath !== null) {
+                $newRouteData['common']['default_path'] = $compiledDefaultPath;
+            }
             // Select 4-directional, 3-directional, or 2-directional Story Crossroads brand assets automatically
             $maxCxDirections = 2;
             foreach ($compiledCrossroadsList as $cxCheck) {
@@ -2846,6 +3051,9 @@ foreach ($narrativeDirs as $narrativeDir) {
         ];
         if (!empty($compiledCrossroadsList)) {
             $generatedToc['crossroads']      = $compiledCrossroadsList;
+            if ($compiledDefaultPath !== null) {
+                $generatedToc['default_path'] = $compiledDefaultPath;
+            }
             $generatedToc['root_segment_id'] = '__root__';
             $generatedToc['segments']        = $compiledSegmentsMap;
             $generatedToc['trunk_eras']      = $trunkEras;
