@@ -765,6 +765,204 @@ if (is_dir($backstageRootDir)) {
     }
 }
 
+/*
+ * ============================================================================
+ * PRE-SCAN & COMPILE PLAIN-TEXT CSV TRANSIT TIMETABLES (`raggiesoft-narratives/transit/`)
+ * ============================================================================
+ * 100-LEVEL ARCHITECTURE WALKTHROUGH:
+ *   Instead of generating heavy binary Excel (`.xlsx`) workbooks, authors keep
+ *   transit timetables for any agency (`mta`, `cvta`, `taps`, `brt`, `bta`, `osta`)
+ *   as plain-text folders under:
+ *     `raggiesoft-narratives/transit/<agency>/<route>/`
+ *       - `route.json` (comment-free metadata: agency, route number/title, colors,
+ *         `<led>` headsigns, fare/accessibility notes, and `.csv` table list)
+ *       - `weekdays-outbound.csv`, `weekdays-inbound.csv`, etc. (standard RFC-4180
+ *         CSV grids that open directly in Excel, Apple Numbers, or VS Code)
+ *
+ *   Here Paige compiles every route folder once into:
+ *     1. Standalone JSON payloads on the CDN (`raggiesoft-books/json/transit/<agency>/<route>.json`
+ *        + `index.json`) and local SSR mirrors (`subdomains/books/data/transit/...`).
+ *     2. Embedded `"transit_schedules"` dictionaries inside `toc.json` (and therefore
+ *        inside `<slug>-package.7z`) for every novel whose chapters reference a route
+ *        via YAML frontmatter `transit:` or inline `[schedule:<agency>/<route>]` tags—
+ *        giving Web, Windows `BookReader.exe`, and macOS/iOS `RaggieSoftApps` instant
+ *        zero-network offline Pocket Timetable modals!
+ */
+function parsePaigeTransitSpec(string $rawSpec): ?array {
+    $parts = array_map('trim', explode('|', trim($rawSpec)));
+    $routeId = strtolower(trim($parts[0] ?? '', "/ \t\"'"));
+    if ($routeId === '' || strpos($routeId, '/') === false) {
+        return null;
+    }
+    return [
+        'id'        => $routeId,
+        'direction' => strtolower($parts[1] ?? ''),
+        'service'   => strtolower($parts[2] ?? ''),
+        'trip'      => $parts[3] ?? '',
+        'caption'   => $parts[4] ?? '',
+    ];
+}
+
+$transitScheduleIndex = [];
+$transitRootDir = $narrativesRootDir . '/transit';
+$cdnTransitJsonDir = $serverRoot . '/raggiesoft-assets/raggiesoft-books/json/transit';
+$appTransitJsonDir = $booksAppDir . '/data/transit';
+if (is_dir($transitRootDir)) {
+    $routeJsonFiles = glob($transitRootDir . '/*/*/route.json') ?: [];
+    sort($routeJsonFiles);
+    $transitSummaryIndex = [];
+
+    foreach ($routeJsonFiles as $routeJsonPath) {
+        $routeDir = dirname($routeJsonPath);
+        $routeSlug = basename($routeDir);
+        $agencySlug = basename(dirname($routeDir));
+        $canonicalId = strtolower($agencySlug . '/' . $routeSlug);
+
+        $decodedMeta = json_decode((string)@file_get_contents($routeJsonPath), true);
+        if (!is_array($decodedMeta)) {
+            continue;
+        }
+
+        // Parse each declared `.csv` grid using PHP's built-in RFC-4180 `fgetcsv()`
+        // (`$escape = ''` avoids PHP 8.4/8.5 non-empty escape deprecation warnings!).
+        $compiledTables = [];
+        $declaredTables = isset($decodedMeta['tables']) && is_array($decodedMeta['tables'])
+            ? $decodedMeta['tables']
+            : [];
+        foreach ($declaredTables as $tblMeta) {
+            if (!is_array($tblMeta) || empty($tblMeta['csv'])) {
+                continue;
+            }
+            $csvPath = $routeDir . '/' . basename((string)$tblMeta['csv']);
+            if (!is_file($csvPath)) {
+                continue;
+            }
+            $fh = @fopen($csvPath, 'rb');
+            if ($fh === false) {
+                continue;
+            }
+            $rawHeaders = fgetcsv($fh, 0, ',', '"', '');
+            if (!is_array($rawHeaders) || count($rawHeaders) < 3) {
+                fclose($fh);
+                continue;
+            }
+
+            // Detect `(T1)` / `(T4)` / `(T)` Timed Transfer Hub columns automatically from header labels
+            $columns = [];
+            foreach ($rawHeaders as $cIdx => $colLabel) {
+                $cleanCol = trim((string)$colLabel);
+                // Strip UTF-8 BOM (`\xEF\xBB\xBF`) if someone saved the CSV from Excel on Windows
+                if ($cIdx === 0) {
+                    $cleanCol = preg_replace('/^\xEF\xBB\xBF/', '', $cleanCol);
+                }
+                $isTransfer = (bool)preg_match('/\(T\d*\)/i', $cleanCol);
+                $columns[] = [
+                    'label'       => $cleanCol,
+                    'is_transfer' => $isTransfer,
+                ];
+            }
+
+            $rows = [];
+            while (($csvRow = fgetcsv($fh, 0, ',', '"', '')) !== false) {
+                if (!is_array($csvRow) || count(array_filter($csvRow, static fn($v) => trim((string)$v) !== '')) === 0) {
+                    continue;
+                }
+                $cells = [];
+                $dashCount = 0;
+                for ($i = 0; $i < count($columns); $i++) {
+                    $cellVal = trim((string)($csvRow[$i] ?? '—'));
+                    if ($cellVal === '' || $cellVal === '-' || $cellVal === '--') {
+                        $cellVal = '—';
+                    }
+                    if ($i >= 2 && $cellVal === '—') {
+                        $dashCount++;
+                    }
+                    $cells[] = $cellVal;
+                }
+                $variantCode = $cells[0] ?? '';
+                $isShortTurn = (bool)preg_match('/[A-Za-z]$/', $variantCode) || $dashCount >= 3;
+                $rows[] = [
+                    'variant'       => $variantCode,
+                    'destination'   => $cells[1] ?? '',
+                    'is_short_turn' => $isShortTurn,
+                    'cells'         => $cells,
+                ];
+            }
+            fclose($fh);
+
+            $compiledTables[] = [
+                'service'         => strtolower(trim((string)($tblMeta['service'] ?? 'weekdays'))),
+                'service_label'   => trim((string)($tblMeta['service_label'] ?? 'Weekdays')),
+                'direction'       => strtolower(trim((string)($tblMeta['direction'] ?? 'outbound'))),
+                'direction_label' => trim((string)($tblMeta['direction_label'] ?? 'Outbound')),
+                'summary'         => trim((string)($tblMeta['summary'] ?? '')),
+                'columns'         => $columns,
+                'rows'            => $rows,
+            ];
+        }
+
+        if (empty($compiledTables)) {
+            continue;
+        }
+
+        $compiledSchedule = [
+            'id'                 => $canonicalId,
+            'agency_code'        => (string)($decodedMeta['agency_code'] ?? strtoupper($agencySlug)),
+            'agency_name'        => (string)($decodedMeta['agency_name'] ?? strtoupper($agencySlug)),
+            'route_number'       => (string)($decodedMeta['route_number'] ?? $routeSlug),
+            'route_variants'     => (isset($decodedMeta['route_variants']) && is_array($decodedMeta['route_variants'])) ? array_values($decodedMeta['route_variants']) : [],
+            'route_title'        => (string)($decodedMeta['route_title'] ?? ucwords(str_replace('-', ' ', $routeSlug))),
+            'region'             => (string)($decodedMeta['region'] ?? ''),
+            'badge_color'        => (string)($decodedMeta['badge_color'] ?? '#103b2e'),
+            'badge_text_color'   => (string)($decodedMeta['badge_text_color'] ?? '#ffffff'),
+            'accent_color'       => (string)($decodedMeta['accent_color'] ?? '#d97706'),
+            'fare_note'          => (string)($decodedMeta['fare_note'] ?? ''),
+            'accessibility_note' => (string)($decodedMeta['accessibility_note'] ?? ''),
+            'rail_connection'    => (string)($decodedMeta['rail_connection'] ?? ''),
+            'headsigns'          => (isset($decodedMeta['headsigns']) && is_array($decodedMeta['headsigns'])) ? array_values($decodedMeta['headsigns']) : [],
+            'notes'              => (isset($decodedMeta['notes']) && is_array($decodedMeta['notes'])) ? array_values($decodedMeta['notes']) : [],
+            'tables'             => $compiledTables,
+        ];
+
+        $transitScheduleIndex[$canonicalId] = $compiledSchedule;
+        $transitSummaryIndex[$canonicalId] = [
+            'id'               => $canonicalId,
+            'agency_code'      => $compiledSchedule['agency_code'],
+            'agency_name'      => $compiledSchedule['agency_name'],
+            'route_number'     => $compiledSchedule['route_number'],
+            'route_title'      => $compiledSchedule['route_title'],
+            'region'           => $compiledSchedule['region'],
+            'badge_color'      => $compiledSchedule['badge_color'],
+            'badge_text_color' => $compiledSchedule['badge_text_color'],
+            'table_count'      => count($compiledTables),
+        ];
+
+        foreach ([$cdnTransitJsonDir, $appTransitJsonDir] as $destRoot) {
+            $destSub = $destRoot . '/' . $agencySlug;
+            if (!is_dir($destSub)) {
+                @mkdir($destSub, 0755, true);
+            }
+            @file_put_contents(
+                $destSub . '/' . $routeSlug . '.json',
+                json_encode($compiledSchedule, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            );
+        }
+    }
+
+    if (!empty($transitSummaryIndex)) {
+        foreach ([$cdnTransitJsonDir, $appTransitJsonDir] as $destRoot) {
+            if (!is_dir($destRoot)) {
+                @mkdir($destRoot, 0755, true);
+            }
+            @file_put_contents(
+                $destRoot . '/index.json',
+                json_encode(['routes' => $transitSummaryIndex], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            );
+        }
+        echo "  [Transit] Compiled " . count($transitScheduleIndex) . " plain-text CSV transit timetable(s) into JSON manifests.\n";
+    }
+}
+
 // Lookup map of all internal route preview cards for Wikipedia-style link hovercards (`data/link-previews.json`)
 $linkPreviewsManifestFile = $booksAppDir . '/data/link-previews.json';
 $allLinkPreviews = [];
@@ -895,6 +1093,8 @@ foreach ($narrativeDirs as $narrativeDir) {
     $seriesPartAbsPaths   = [];
     // Lookup table mapping relative part file paths (`e010/c001/p002.md`) to compiled TOC metadata for `arcs.json` & `crossroads.json`
     $seriesPartsByRelPath = [];
+    // Tracks transit schedule IDs (`mta/route-348`) referenced anywhere in this novel so `toc.json` bundles them offline!
+    $seriesReferencedTransitIds = [];
 
     /**
      * Reusable Era/Chapter/Part Directory Compiler (`$compileEraTree`)
@@ -924,6 +1124,7 @@ foreach ($narrativeDirs as $narrativeDir) {
         &$seriesPartCountTotal,
         &$seriesPartAbsPaths,
         &$seriesPartsByRelPath,
+        &$seriesReferencedTransitIds,
         &$allLinkPreviews,
         &$searchIndex,
         &$firstRouteUrl,
@@ -932,7 +1133,8 @@ foreach ($narrativeDirs as $narrativeDir) {
         $seriesSlug,
         $seriesTitle,
         $seriesMeta,
-        $serverRoot
+        $serverRoot,
+        $transitScheduleIndex
     ): array {
         $compiledEras = [];
         // Level 1 of 3: Discover `e001`, `e002`, ... Era folders (`GLOB_ONLYDIR` ignores files)
@@ -1059,6 +1261,7 @@ foreach ($narrativeDirs as $narrativeDir) {
                     $partSummary = '';
                     $partImages = [];
                     $partBackstageSlugs = [];
+                    $partTransitSpecs = [];
                     $partContent = file_get_contents($pFile);
                     $bodyWithoutFrontmatter = $partContent;
 
@@ -1193,6 +1396,13 @@ foreach ($narrativeDirs as $narrativeDir) {
                                         $cleanVal = trim($v, "/ \t\"'");
                                         if ($cleanVal !== '') $partBackstageSlugs[] = $cleanVal;
                                     }
+                                } elseif ($k === 'transit' || $k === 'transit_schedules') {
+                                    if ($v === '') {
+                                        $currentListKey = 'transit';
+                                    } else {
+                                        $cleanVal = trim($v, " \t\"'");
+                                        if ($cleanVal !== '') $partTransitSpecs[] = $cleanVal;
+                                    }
                                 }
                             } elseif ($currentListKey !== null && preg_match('/^\s*-\s+(.*)$/', $fmLine, $listMatch)) {
                                 $itemVal = trim($listMatch[1], " \t\"'");
@@ -1208,6 +1418,9 @@ foreach ($narrativeDirs as $narrativeDir) {
                                     } elseif ($currentListKey === 'backstage') {
                                         $cleanBs = trim($itemVal, "/ \t\"'");
                                         if ($cleanBs !== '') $partBackstageSlugs[] = $cleanBs;
+                                    } elseif ($currentListKey === 'transit') {
+                                        $cleanTr = trim($itemVal, " \t\"'");
+                                        if ($cleanTr !== '') $partTransitSpecs[] = $cleanTr;
                                     }
                                 }
                             } elseif (preg_match('/^\S/', $fmLine)) {
@@ -1407,6 +1620,36 @@ foreach ($narrativeDirs as $narrativeDir) {
                     }
                     if (!empty($partBackstageSlugs)) {
                         $partEntry['backstage'] = array_values(array_unique($partBackstageSlugs));
+                    }
+                    // Also discover any inline `[schedule:<agency>/<route> ...]` shortcodes in scene Markdown
+                    if (preg_match_all('/\[schedule:([a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+)([^\]]*)\]/u', $bodyWithoutFrontmatter, $inlineSchedMatches, PREG_SET_ORDER)) {
+                        foreach ($inlineSchedMatches as $ism) {
+                            $inlineId = strtolower(trim($ism[1]));
+                            $attrBlob = $ism[2] ?? '';
+                            $dirAttr = preg_match('/direction\s*=\s*"([^"]+)"/i', $attrBlob, $dm) ? $dm[1] : '';
+                            $svcAttr = preg_match('/service\s*=\s*"([^"]+)"/i', $attrBlob, $sm) ? $sm[1] : '';
+                            $trpAttr = preg_match('/trip\s*=\s*"([^"]+)"/i', $attrBlob, $tm) ? $tm[1] : '';
+                            $lblAttr = preg_match('/label\s*=\s*"([^"]+)"/i', $attrBlob, $lm) ? $lm[1] : '';
+                            $partTransitSpecs[] = "{$inlineId}|{$dirAttr}|{$svcAttr}|{$trpAttr}|{$lblAttr}";
+                        }
+                    }
+                    if (!empty($partTransitSpecs)) {
+                        $compiledPartTransit = [];
+                        $seenPartTransitKeys = [];
+                        foreach ($partTransitSpecs as $rawTrSpec) {
+                            $parsedTr = parsePaigeTransitSpec($rawTrSpec);
+                            if ($parsedTr !== null && isset($transitScheduleIndex[$parsedTr['id']])) {
+                                $dedupKey = implode('|', [$parsedTr['id'], $parsedTr['direction'], $parsedTr['service'], $parsedTr['trip']]);
+                                if (!isset($seenPartTransitKeys[$dedupKey])) {
+                                    $seenPartTransitKeys[$dedupKey] = true;
+                                    $compiledPartTransit[] = $parsedTr;
+                                    $seriesReferencedTransitIds[$parsedTr['id']] = true;
+                                }
+                            }
+                        }
+                        if (!empty($compiledPartTransit)) {
+                            $partEntry['transit'] = $compiledPartTransit;
+                        }
                     }
                     $tocChap['parts'][] = $partEntry;
 
@@ -2950,6 +3193,16 @@ foreach ($narrativeDirs as $narrativeDir) {
     ];
 
     if ($isTargetedBuild) {
+        // Bundle full compiled CSV transit schedules referenced anywhere in this novel
+        // directly into `toc.json` (`+<slug>-package.7z`) and `data/routes/<slug>.json` so
+        // Pocket Timetables open in 0ms even 100% offline across Web, Windows, and macOS/iOS!
+        $seriesTransitSchedules = [];
+        foreach (array_keys($seriesReferencedTransitIds) as $refTrId) {
+            if (isset($transitScheduleIndex[$refTrId])) {
+                $seriesTransitSchedules[$refTrId] = $transitScheduleIndex[$refTrId];
+            }
+        }
+
         // Transform and map routes for the Ocean View Book Library (books.raggiesoft.com)
         $newRouteData = [];
         $newRouteData['common'] = $routeData['common'];
@@ -2959,6 +3212,9 @@ foreach ($narrativeDirs as $narrativeDir) {
         $newRouteData['common']['illustration_count'] = $seriesIllustrationCount;
         $newRouteData['common']['word_stats'] = $seriesWordStats;
         $newRouteData['common']['story_arcs'] = $storyArcs;
+        if (!empty($seriesTransitSchedules)) {
+            $newRouteData['common']['transit_schedules'] = $seriesTransitSchedules;
+        }
         $newRouteData['common']['library'] = $seriesMeta['library'] ?? (!empty($compiledCrossroadsList) ? 'story-crossroads' : 'ocean-view-archives');
         if (!empty($seriesMeta['earthly_books']) && is_array($seriesMeta['earthly_books'])) {
             $newRouteData['common']['earthly_books'] = $seriesMeta['earthly_books'];
@@ -3047,6 +3303,7 @@ foreach ($narrativeDirs as $narrativeDir) {
             'illustration_count' => $seriesIllustrationCount,
             'word_stats' => $seriesWordStats,
             'story_arcs' => $storyArcs,
+            'transit_schedules' => $seriesTransitSchedules,
             'eras' => $tocBooks
         ];
         if (!empty($compiledCrossroadsList)) {
@@ -3074,7 +3331,8 @@ foreach ($narrativeDirs as $narrativeDir) {
             $ebookSizes['package_7z_bytes'] ?? 0,
             $seriesIllustrationCount,
             count($storyArcs),
-            count($compiledCrossroadsList ?? [])
+            count($compiledCrossroadsList ?? []),
+            array_keys($seriesTransitSchedules)
         ])), 0, 12);
         $generatedToc['ebook_sizes'] = $ebookSizes;
         $generatedToc['content_revision'] = $seriesContentRevision;
