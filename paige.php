@@ -1093,7 +1093,7 @@ foreach ($narrativeDirs as $narrativeDir) {
     $seriesPartAbsPaths   = [];
     // Lookup table mapping relative part file paths (`e010/c001/p002.md`) to compiled TOC metadata for `arcs.json` & `crossroads.json`
     $seriesPartsByRelPath = [];
-    // Tracks transit schedule IDs (`mta/route-348`) referenced anywhere in this novel so `toc.json` bundles them offline!
+    // Tracks transit schedule IDs (`emta/route-348`) referenced anywhere in this novel so `toc.json` bundles them offline!
     $seriesReferencedTransitIds = [];
 
     /**
