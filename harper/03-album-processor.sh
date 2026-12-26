@@ -399,16 +399,20 @@ while read -r tracks_file; do
       const artistName = (albumJson.byArtist && albumJson.byArtist.name) || process.env.ALBUM_ARTIST || "Unknown Artist";
       const albumName = albumJson.name || process.env.ALBUM_NAME || "Unknown Album";
       const albumTypeRaw = albumJson.albumProductionType || "StudioAlbum";
-      const isLiveAlbum = albumTypeRaw.toLowerCase().includes("live");
-      const isCompilation = albumTypeRaw.toLowerCase().includes("compilation");
-      const isSoundtrack = albumTypeRaw.toLowerCase().includes("soundtrack");
-      const releaseTypeLabel = isLiveAlbum
-        ? "Live Album"
-        : isCompilation
-          ? "Compilation / Anthology"
-          : isSoundtrack
-            ? "Soundtrack Album"
-            : "Studio Album";
+      const albumCatRaw = String(albumJson.albumCategory || "").toLowerCase();
+      const isBoxSet = albumTypeRaw.toLowerCase().includes("boxset") || albumCatRaw === "box-set";
+      const isLiveAlbum = !isBoxSet && albumTypeRaw.toLowerCase().includes("live");
+      const isCompilation = !isBoxSet && albumTypeRaw.toLowerCase().includes("compilation");
+      const isSoundtrack = !isBoxSet && albumTypeRaw.toLowerCase().includes("soundtrack");
+      const releaseTypeLabel = isBoxSet
+        ? "Box Set"
+        : isLiveAlbum
+          ? "Live Album"
+          : isCompilation
+            ? "Compilation / Anthology"
+            : isSoundtrack
+              ? "Soundtrack Album"
+              : "Studio Album";
 
       const genre = Array.isArray(albumJson.genre) ? albumJson.genre.join(", ") : (albumJson.genre || "");
       const narrativeDate = albumJson.temporalCoverage || "";
